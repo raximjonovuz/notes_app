@@ -2,6 +2,7 @@ import React from 'react';
 import { NOTE_PALETTE } from '../types/note';
 import type { NoteColorKey } from '../types/note';
 import { useTheme } from '../context/ThemeContext';
+import { useLanguage } from '../context/LanguageContext';
 import { Check } from 'lucide-react';
 
 interface ColorPickerMenuProps {
@@ -16,6 +17,7 @@ export const ColorPickerMenu: React.FC<ColorPickerMenuProps> = ({
   className = '',
 }) => {
   const { isDark } = useTheme();
+  const { t } = useLanguage();
 
   return (
     <div
@@ -31,7 +33,7 @@ export const ColorPickerMenu: React.FC<ColorPickerMenuProps> = ({
           <button
             key={c.key}
             type="button"
-            title={c.labelUz}
+            title={t.colors[c.key] || c.labelUz}
             onClick={() => onSelectColor(c.key)}
             className={`w-9 h-9 rounded-full flex items-center justify-center transition-all duration-150 hover:scale-110 active:scale-95 relative cursor-pointer ${
               isSelected ? 'ring-2 ring-primary ring-offset-2 dark:ring-offset-[#202124]' : ''

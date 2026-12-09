@@ -72,6 +72,61 @@ export function parseNoteContent(raw: string): {
     }
   }
 
+  // Parse V2 JSON document envelope: {"v":2,"blocks":[...]}
+  if (trimmed.startsWith('{"v":2') || trimmed.startsWith('{"v": 2') || (trimmed.startsWith('{') && trimmed.includes('"blocks"'))) {
+    try {
+      const doc = JSON.parse(trimmed);
+      if (doc && Array.isArray(doc.blocks)) {
+        const checklists: ChecklistItem[] = [];
+        const normalLines: string[] = [];
+        const images: string[] = [];
+
+        doc.blocks.forEach((b: any, bIdx: number) => {
+          if (!b) return;
+          // Image block: { t: "img", uri: "..." } or { type: "image", uri: "..." }
+          if (b.uri || b.t === 'img' || b.type === 'image') {
+            const uri = b.uri || '';
+            if (uri) images.push(uri);
+            return;
+          }
+          // Text block: { t: "text", text: "...", check: false/true, ... }
+          const text = typeof b.text === 'string' ? b.text : '';
+          const isCheck = !!b.check;
+          const lines = text.split('\n');
+
+          lines.forEach((l: string, lIdx: number) => {
+            const chk = parseChecklistLine(l);
+            if (chk.isChecklist) {
+              checklists.push({
+                id: `chk_v2_${bIdx}_${lIdx}`,
+                text: chk.text,
+                checked: chk.checked,
+              });
+            } else if (isCheck) {
+              checklists.push({
+                id: `chk_v2_${bIdx}_${lIdx}`,
+                text: l,
+                checked: false,
+              });
+            } else {
+              normalLines.push(l);
+            }
+          });
+        });
+
+        return {
+          isV3: false,
+          v3Doc: null,
+          displayText: normalLines.join('\n'),
+          checklists,
+          images,
+        };
+      }
+    } catch {
+      // fallback to plain text parsing
+    }
+  }
+
   // Plain text / markdown checklists fallback
   const lines = raw.split('\n');
   const checklists: ChecklistItem[] = [];

@@ -30,7 +30,8 @@ data class CharSpan(
     val italic: Boolean = false,
     val underline: Boolean = false,
     val strikethrough: Boolean = false,
-    val colorKey: String? = null
+    val colorKey: String? = null,
+    val fontSizeSp: Int = 0
 )
 
 @Serializable

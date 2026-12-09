@@ -21,7 +21,7 @@ import kotlinx.coroutines.launch
 private val httpUrlRegex = Regex("""https?://[^\s"\'|<>]+""")
 
 enum class NotesFilter {
-    ALL, FAVORITES, TRASH
+    ALL, FAVORITES, REMINDERS, TRASH
 }
 
 /**
@@ -91,6 +91,10 @@ class NotesListViewModel(
                             NotesFilter.FAVORITES -> {
                                 if (query.isBlank()) repository.favoriteNotes
                                 else repository.searchFavoriteNotes(query)
+                            }
+                            NotesFilter.REMINDERS -> {
+                                if (query.isBlank()) repository.reminderNotes
+                                else repository.searchReminderNotes(query)
                             }
                             NotesFilter.TRASH -> {
                                 if (query.isBlank()) repository.trashedNotes
@@ -252,12 +256,13 @@ class NotesListViewModel(
                 is NotesSyncRepository.SyncOutcome.Unauthorized -> SyncStatus(
                     syncing = false,
                     lastSyncAgoMs = _syncStatus.value.lastSyncAgoMs,
-                    error = "Session expired. Please sign in again."
+                    error = com.example.notes.ui.i18n.LanguageManager.currentStrings(appContext).sessionExpiredError
                 )
                 is NotesSyncRepository.SyncOutcome.Failed -> SyncStatus(
                     syncing = false,
                     lastSyncAgoMs = _syncStatus.value.lastSyncAgoMs,
-                    error = "Sync failed: ${outcome.reason ?: "network error"}"
+                    error = com.example.notes.ui.i18n.LanguageManager.currentStrings(appContext)
+                        .syncFailedError(outcome.reason ?: "network error")
                 )
                 NotesSyncRepository.SyncOutcome.Skipped -> SyncStatus(
                     syncing = false,

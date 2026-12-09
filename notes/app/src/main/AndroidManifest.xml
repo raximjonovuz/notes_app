@@ -6,19 +6,9 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
-
-    <!--
-        V5.1.4 — image picker. API 33+ (Android 13+) splits media access
-        into scoped permissions; even with ActionGetContent some OEM
-        gallery apps refuse to grant a temporary URI grant without
-        READ_MEDIA_IMAGES declared in the manifest. Declaring it
-        (maxSdkVersion=33) covers the need on the OEM galleries we saw
-        while not affecting older devices that still need READ_EXTERNAL_STORAGE.
-    -->
-    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES"
-        android:maxSdkVersion="33" />
-    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE"
-        android:maxSdkVersion="32" />
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-permission android:name="android.permission.VIBRATE" />
 
     <application
         android:name=".NotesApplication"
@@ -42,6 +32,30 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <receiver
+            android:name=".alarm.NoteReminderReceiver"
+            android:exported="false" />
+
+        <receiver
+            android:name=".alarm.DailyReminderReceiver"
+            android:exported="false" />
+
+        <receiver
+            android:name=".notification.NoteNotificationActionReceiver"
+            android:exported="false" />
+
+        <receiver
+            android:name=".alarm.NoteSystemEventsReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+                <action android:name="android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED" />
+            </intent-filter>
+        </receiver>
     </application>
 
 </manifest>

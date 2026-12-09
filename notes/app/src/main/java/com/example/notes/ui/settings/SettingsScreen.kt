@@ -26,6 +26,7 @@ import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PhoneAndroid
@@ -67,6 +68,9 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.notes.BuildConfig
 import com.example.notes.data.local.AuthStore
 import com.example.notes.ui.auth.AuthViewModel
+import com.example.notes.ui.i18n.AppLanguage
+import com.example.notes.ui.i18n.LanguageManager
+import com.example.notes.ui.i18n.appStrings
 import com.example.notes.ui.theme.ThemeManager
 import com.example.notes.ui.theme.ThemeMode
 import com.example.notes.ui.theme.notesHeaderBackground
@@ -95,6 +99,8 @@ fun SettingsScreen(
     onRequireLogin: () -> Unit = {}
 ) {
     var selectedMode by remember { mutableStateOf(ThemeManager.themeMode) }
+    val selectedLanguage = LanguageManager.language
+    val s = appStrings()
 
     val context = LocalContext.current
     val authViewModel: AuthViewModel = viewModel(
@@ -107,7 +113,7 @@ fun SettingsScreen(
             TopAppBar(
                 title = {
                     Text(
-                        text = "Settings",
+                        text = s.settings,
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.SemiBold
                     )
@@ -116,7 +122,7 @@ fun SettingsScreen(
                     IconButton(onClick = onBack) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "Back"
+                            contentDescription = s.back
                         )
                     }
                 },
@@ -138,12 +144,9 @@ fun SettingsScreen(
                 .padding(bottom = 32.dp)
         ) {
             /* ---------------- Appearance ---------------- */
-            SectionHeader(title = "Appearance")
+            SectionHeader(title = s.appearanceSection)
 
             SettingsGroup {
-                // V6 — theme mode picker. Segmented buttons give a
-                // clear three-way choice with the active option filled
-                // in the brand color.
                 Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 16.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -153,45 +156,229 @@ fun SettingsScreen(
                         Spacer(Modifier.size(16.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Theme",
+                                text = s.themeTitle,
                                 style = MaterialTheme.typography.bodyLarge,
                                 fontWeight = FontWeight.Medium,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
                                 text = when (selectedMode) {
-                                    ThemeMode.SYSTEM -> "Follow the system setting"
-                                    ThemeMode.LIGHT -> "Always light"
-                                    ThemeMode.DARK -> "Always dark"
+                                    ThemeMode.SYSTEM -> s.themeFollowSystem
+                                    ThemeMode.LIGHT -> s.themeAlwaysLight
+                                    ThemeMode.DARK -> s.themeAlwaysDark
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                     }
-                    Spacer(Modifier.height(16.dp))
-                    SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                    Spacer(Modifier.height(14.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
                         val options = listOf(
-                            ThemeMode.SYSTEM to "System",
-                            ThemeMode.LIGHT to "Light",
-                            ThemeMode.DARK to "Dark"
+                            ThemeMode.SYSTEM to s.themeSystem,
+                            ThemeMode.LIGHT to s.themeLight,
+                            ThemeMode.DARK to s.themeDark
                         )
-                        options.forEachIndexed { index, (mode, label) ->
-                            SegmentedButton(
-                                selected = selectedMode == mode,
-                                onClick = {
-                                    selectedMode = mode
-                                    ThemeManager.setMode(context, mode)
+                        options.forEach { (mode, label) ->
+                            val isSelected = selectedMode == mode
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = if (isSelected) {
+                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
                                 },
-                                shape = SegmentedButtonDefaults.itemShape(
-                                    index = index,
-                                    count = options.size
-                                )
+                                border = BorderStroke(
+                                    width = if (isSelected) 2.dp else 1.dp,
+                                    color = if (isSelected) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                                    }
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .clickable {
+                                        selectedMode = mode
+                                        ThemeManager.setMode(context, mode)
+                                    }
                             ) {
-                                Text(
-                                    text = label,
-                                    style = MaterialTheme.typography.labelLarge
-                                )
+                                Column(
+                                    modifier = Modifier.padding(10.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    // Mini UI preview card
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(44.dp)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(
+                                                when (mode) {
+                                                    ThemeMode.LIGHT -> androidx.compose.ui.graphics.Color(0xFFF7F8FA)
+                                                    ThemeMode.DARK -> androidx.compose.ui.graphics.Color(0xFF1B1D22)
+                                                    ThemeMode.SYSTEM -> androidx.compose.ui.graphics.Color(0xFFF7F8FA)
+                                                }
+                                            )
+                                    ) {
+                                        if (mode == ThemeMode.SYSTEM) {
+                                            Row(modifier = Modifier.fillMaxSize()) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .fillMaxSize()
+                                                        .background(androidx.compose.ui.graphics.Color(0xFFF7F8FA))
+                                                )
+                                                Box(
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .fillMaxSize()
+                                                        .background(androidx.compose.ui.graphics.Color(0xFF1B1D22))
+                                                )
+                                            }
+                                        }
+                                        // Mini header bar + accent pill inside preview
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .padding(7.dp),
+                                            verticalArrangement = Arrangement.spacedBy(5.dp)
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxWidth(0.55f)
+                                                    .height(6.dp)
+                                                    .clip(CircleShape)
+                                                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.85f))
+                                            )
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxWidth(0.85f)
+                                                    .height(5.dp)
+                                                    .clip(CircleShape)
+                                                    .background(
+                                                        if (mode == ThemeMode.DARK) {
+                                                            androidx.compose.ui.graphics.Color.White.copy(alpha = 0.25f)
+                                                        } else {
+                                                            androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.14f)
+                                                        }
+                                                    )
+                                            )
+                                        }
+                                        if (isSelected) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .align(Alignment.BottomEnd)
+                                                    .padding(4.dp)
+                                                    .size(16.dp)
+                                                    .clip(CircleShape)
+                                                    .background(MaterialTheme.colorScheme.primary),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Filled.Check,
+                                                    contentDescription = null,
+                                                    tint = MaterialTheme.colorScheme.onPrimary,
+                                                    modifier = Modifier.size(11.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+
+                                    Text(
+                                        text = label,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                                        color = if (isSelected) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurface
+                                        },
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                HorizontalDivider(
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+                )
+
+                Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 16.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        SettingsIconBadge(icon = Icons.Filled.Language)
+                        Spacer(Modifier.size(16.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = s.languageTitle,
+                                style = MaterialTheme.typography.bodyLarge,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = s.languageSubtitle,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(14.dp))
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            AppLanguage.entries.forEach { lang ->
+                                val isSelected = selectedLanguage == lang
+                                Surface(
+                                    shape = RoundedCornerShape(11.dp),
+                                    color = if (isSelected) {
+                                        MaterialTheme.colorScheme.surface
+                                    } else {
+                                        androidx.compose.ui.graphics.Color.Transparent
+                                    },
+                                    shadowElevation = if (isSelected) 2.dp else 0.dp,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(11.dp))
+                                        .clickable {
+                                            LanguageManager.setLanguage(context, lang)
+                                        }
+                                ) {
+                                    Box(
+                                        modifier = Modifier.padding(vertical = 10.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = lang.nativeName,
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                                            color = if (isSelected) {
+                                                MaterialTheme.colorScheme.primary
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurfaceVariant
+                                            },
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -199,7 +386,7 @@ fun SettingsScreen(
             }
 
             /* ---------------- Account ---------------- */
-            SectionHeader(title = "Account")
+            SectionHeader(title = s.accountSection)
 
             SettingsGroup {
                 if (authState.savedAccounts.isEmpty()) {
@@ -213,13 +400,13 @@ fun SettingsScreen(
                         Spacer(Modifier.size(16.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Not signed in",
+                                text = s.notSignedIn,
                                 style = MaterialTheme.typography.bodyLarge,
                                 fontWeight = FontWeight.Medium,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
-                                text = "Sign in to sync your notes across devices.",
+                                text = s.signInToSyncSubtitle,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -230,7 +417,7 @@ fun SettingsScreen(
                         color = MaterialTheme.colorScheme.outlineVariant
                     )
                     SettingsGroupAction(
-                        label = "Sign in",
+                        label = s.signIn,
                         icon = Icons.Filled.Add,
                         onClick = onLoginClick
                     )
@@ -245,6 +432,8 @@ fun SettingsScreen(
                         AccountRow(
                             session = session,
                             isActive = session.email == authState.activeEmail,
+                            activeLabel = s.activeAccountBadge,
+                            switchLabel = s.tapToSwitch,
                             onSwitch = {
                                 if (session.email != authState.activeEmail) {
                                     authViewModel.switchAccount(session.email)
@@ -257,7 +446,7 @@ fun SettingsScreen(
                         color = MaterialTheme.colorScheme.outlineVariant
                     )
                     SettingsGroupAction(
-                        label = "Add account",
+                        label = s.addAccount,
                         icon = Icons.Filled.Add,
                         onClick = onLoginClick
                     )
@@ -265,12 +454,12 @@ fun SettingsScreen(
             }
 
             /* ---------------- Contact ---------------- */
-            SectionHeader(title = "Contact")
+            SectionHeader(title = s.contactSection)
 
             SettingsGroup {
                 SettingsClickableRow(
                     icon = Icons.AutoMirrored.Filled.Send,
-                    title = "Telegram",
+                    title = s.telegramTitle,
                     subtitle = "@raximjonov_admin",
                     onClick = {
                         val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://t.me/raximjonov_admin"))
@@ -280,12 +469,12 @@ fun SettingsScreen(
             }
 
             /* ---------------- About ---------------- */
-            SectionHeader(title = "About")
+            SectionHeader(title = s.aboutSection)
 
             SettingsGroup {
                 InfoRow(
                     icon = Icons.Filled.Info,
-                    title = "Version",
+                    title = s.versionTitle,
                     value = BuildConfig.VERSION_NAME
                 )
             }
@@ -494,6 +683,8 @@ private fun SettingsGroupAction(
 private fun AccountRow(
     session: AuthStore.Session,
     isActive: Boolean,
+    activeLabel: String,
+    switchLabel: String,
     onSwitch: () -> Unit
 ) {
     Row(
@@ -533,7 +724,7 @@ private fun AccountRow(
                 maxLines = 1
             )
             Text(
-                text = if (isActive) "Active" else "Tap to switch",
+                text = if (isActive) activeLabel else switchLabel,
                 style = MaterialTheme.typography.bodySmall,
                 color = if (isActive)
                     MaterialTheme.colorScheme.primary
@@ -543,7 +734,7 @@ private fun AccountRow(
         if (isActive) {
             Icon(
                 imageVector = Icons.Filled.Check,
-                contentDescription = "Active",
+                contentDescription = activeLabel,
                 tint = MaterialTheme.colorScheme.primary
             )
         }

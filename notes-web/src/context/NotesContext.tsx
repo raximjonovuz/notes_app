@@ -2,6 +2,7 @@ import React, { createContext, useContext, useEffect, useState, useCallback, use
 import type { Note, NoteColorKey } from '../types/note';
 import { api } from '../services/api';
 import { useAuth } from './AuthContext';
+import { useLanguage } from './LanguageContext';
 import {
   getCachedNotes,
   setCachedNotes,
@@ -61,6 +62,7 @@ function generateUUID(): string {
 
 export const NotesProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { isAuthenticated, user } = useAuth();
+  const { t } = useLanguage();
 
   // Initialize from cache immediately so UI renders instantly
   const [notes, setNotes] = useState<Note[]>(() => {
@@ -124,11 +126,11 @@ export const NotesProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       setLastSyncTime(new Date());
     } catch (e: any) {
       console.error('Notes sync error:', e);
-      setSyncError(e.message || 'Sinxronizatsiya xatosi');
+      setSyncError(e.message || t.syncErrorFallback);
     } finally {
       setIsSyncing(false);
     }
-  }, [isAuthenticated]);
+  }, [isAuthenticated, t.syncErrorFallback]);
 
   // When auth changes, load cache or trigger sync
   useEffect(() => {
@@ -242,13 +244,13 @@ export const NotesProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           }
         } catch (e: any) {
           console.error('Failed to sync new note:', e);
-          setSyncError("Qayd serverga saqlanmadi (oflayn saqlandi)");
+          setSyncError(t.savedOfflineNotice);
         }
       }
 
       return newNote;
     },
-    [isAuthenticated]
+    [isAuthenticated, t.savedOfflineNotice]
   );
 
   // Edit Note

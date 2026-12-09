@@ -1,8 +1,10 @@
-import React, { useState } from 'react';
-import { X, Sun, Moon, Monitor, Shield } from 'lucide-react';
+import React, { useState, useEffect } from 'react';
+import { X, Sun, Moon, Monitor, Shield, Globe } from 'lucide-react';
 import { useTheme } from '../context/ThemeContext';
 import type { ThemeMode } from '../context/ThemeContext';
 import { useAuth } from '../context/AuthContext';
+import { useLanguage, LANGUAGE_OPTIONS } from '../context/LanguageContext';
+import type { WebLanguage } from '../context/LanguageContext';
 
 interface SettingsModalProps {
   isOpen: boolean;
@@ -12,16 +14,31 @@ interface SettingsModalProps {
 export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose }) => {
   const { theme, setTheme } = useTheme();
   const { user, isAuthenticated } = useAuth();
+  const { language, setLanguage, t } = useLanguage();
 
   const [selectedTheme, setSelectedTheme] = useState<ThemeMode>(theme);
+  const [selectedLang, setSelectedLang] = useState<WebLanguage>(language);
   const [moveCheckedToBottom, setMoveCheckedToBottom] = useState<boolean>(() => {
     return localStorage.getItem('notes_setting_move_checked') !== 'false';
   });
 
+  useEffect(() => {
+    if (isOpen) {
+      setSelectedTheme(theme);
+      setSelectedLang(language);
+    }
+  }, [isOpen, theme, language]);
+
   if (!isOpen) return null;
+
+  const handleLanguagePick = (lang: WebLanguage) => {
+    setSelectedLang(lang);
+    setLanguage(lang);
+  };
 
   const handleSave = () => {
     setTheme(selectedTheme);
+    setLanguage(selectedLang);
     localStorage.setItem('notes_setting_move_checked', String(moveCheckedToBottom));
     onClose();
   };
@@ -34,7 +51,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose })
         {/* Header */}
         <div className="flex items-center justify-between px-6 py-4 border-b border-gray-100 dark:border-[#3c4043]">
           <h3 className="text-lg font-medium text-[#202124] dark:text-[#e8eaed]">
-            Sozlamalar
+            {t.settingsTitle}
           </h3>
           <button
             onClick={onClose}
@@ -46,10 +63,37 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose })
 
         {/* Body */}
         <div className="p-6 space-y-6">
-          {/* Theme Option */}
+          {/* Language Option */}
           <div>
+            <label className="flex items-center gap-2 text-sm font-medium text-[#202124] dark:text-[#e8eaed] mb-3">
+              <Globe className="w-4 h-4 text-[#2D6A4F] dark:text-[#74C69D]" />
+              <span>{t.languageLabel}</span>
+            </label>
+            <div className="grid grid-cols-3 gap-2">
+              {LANGUAGE_OPTIONS.map((opt) => (
+                <button
+                  key={opt.code}
+                  type="button"
+                  onClick={() => handleLanguagePick(opt.code)}
+                  className={`flex flex-col items-center justify-center gap-1 p-2.5 rounded-xl border text-xs font-medium cursor-pointer transition-all ${
+                    selectedLang === opt.code
+                      ? 'border-[#2D6A4F] bg-[#D8F3DC]/30 text-[#081C15] dark:text-white'
+                      : 'border-gray-200 dark:border-[#3c4043] text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-[#303134]'
+                  }`}
+                >
+                  <span className="text-[11px] font-bold text-[#2D6A4F] dark:text-[#74C69D]">
+                    {opt.shortLabel}
+                  </span>
+                  <span>{opt.nativeName}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Theme Option */}
+          <div className="pt-4 border-t border-gray-100 dark:border-[#3c4043]">
             <label className="block text-sm font-medium text-[#202124] dark:text-[#e8eaed] mb-3">
-              Mavzu (Rang rejimi)
+              {t.themeLabel}
             </label>
             <div className="grid grid-cols-3 gap-2">
               <button
@@ -62,7 +106,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose })
                 }`}
               >
                 <Sun className="w-5 h-5 text-amber-500" />
-                <span>Yorug' (Kunduzi)</span>
+                <span>{t.themeLight}</span>
               </button>
 
               <button
@@ -75,7 +119,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose })
                 }`}
               >
                 <Moon className="w-5 h-5 text-[#74C69D]" />
-                <span>Qorong'i (Tun)</span>
+                <span>{t.themeDark}</span>
               </button>
 
               <button
@@ -88,22 +132,22 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose })
                 }`}
               >
                 <Monitor className="w-5 h-5 text-gray-500" />
-                <span>Tizim bo'yicha</span>
+                <span>{t.themeSystem}</span>
               </button>
             </div>
           </div>
 
           {/* Checklist Behavior */}
           <div className="pt-2 border-t border-gray-100 dark:border-[#3c4043]">
-            <label className="flex items-center justify-between cursor-pointer">
+            <label className="flex items-center justify-between cursor-pointer gap-3">
               <span className="text-sm text-[#202124] dark:text-[#e8eaed]">
-                Bajarilgan elementlarni ro'yxat oxiriga tushirish
+                {t.moveCheckedToBottomLabel}
               </span>
               <input
                 type="checkbox"
                 checked={moveCheckedToBottom}
                 onChange={(e) => setMoveCheckedToBottom(e.target.checked)}
-                className="w-4 h-4 text-[#2D6A4F] accent-[#2D6A4F] rounded cursor-pointer"
+                className="w-4 h-4 text-[#2D6A4F] accent-[#2D6A4F] rounded cursor-pointer shrink-0"
               />
             </label>
           </div>
@@ -114,12 +158,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose })
               <Shield className="w-4 h-4 text-[#2D6A4F] shrink-0 mt-0.5" />
               <div>
                 <p className="font-semibold text-gray-800 dark:text-gray-100 mb-0.5">
-                  Xavfsiz kesh va sessiya
+                  {t.secureCacheTitle}
                 </p>
                 <p>
                   {isAuthenticated && user
-                    ? `Faol hisob: ${user.email}. Oxirgi faollikdan keyin 3 kun davomida kirmasangiz, sessiya xavfsizlik uchun tozalanadi.`
-                    : "Qaydlaringiz xavfsiz shifrlangan holatda saqlanadi."}
+                    ? t.activeAccountSessionInfo(user.email)
+                    : t.encryptedStorageNotice}
                 </p>
               </div>
             </div>
@@ -142,14 +186,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose })
               onClick={onClose}
               className="px-4 py-2 text-sm font-medium text-gray-700 dark:text-gray-300 hover:bg-gray-200/60 dark:hover:bg-white/10 rounded-lg transition-colors cursor-pointer"
             >
-              Bekor qilish
+              {t.cancelButton}
             </button>
             <button
               type="button"
               onClick={handleSave}
               className="px-5 py-2 text-sm font-medium text-white bg-[#2D6A4F] hover:bg-[#1B4332] active:scale-95 rounded-lg shadow-xs transition-all cursor-pointer"
             >
-              Saqlash
+              {t.saveButton}
             </button>
           </div>
         </div>

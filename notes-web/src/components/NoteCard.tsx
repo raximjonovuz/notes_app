@@ -3,6 +3,7 @@ import { getColorToken } from '../types/note';
 import type { Note, NoteColorKey } from '../types/note';
 import { useNotes } from '../context/NotesContext';
 import { useTheme } from '../context/ThemeContext';
+import { useLanguage } from '../context/LanguageContext';
 import { parseNoteContent } from '../services/richText';
 import { ColorPickerMenu } from './ColorPickerMenu';
 import { Pin, Star, Trash2, Undo2, Palette } from 'lucide-react';
@@ -15,6 +16,7 @@ interface NoteCardProps {
 export const NoteCard: React.FC<NoteCardProps> = ({ note, onEdit }) => {
   const { togglePin, toggleFavorite, trashNote, restoreNote, deletePermanent, changeColor } = useNotes();
   const { isDark } = useTheme();
+  const { t, localeTag } = useLanguage();
 
   const [showColorPicker, setShowColorPicker] = useState(false);
   const colorToken = getColorToken(note.background_color_key);
@@ -69,7 +71,7 @@ export const NoteCard: React.FC<NoteCardProps> = ({ note, onEdit }) => {
                   e.stopPropagation();
                   toggleFavorite(note.id);
                 }}
-                title={note.is_favorite ? 'Sevimlilardan chiqarish' : 'Sevimli qilish'}
+                title={note.is_favorite ? t.unfavoriteTooltip : t.favoriteTooltip}
                 className="w-7 h-7 sm:w-8 sm:h-8 rounded-full hover:bg-black/5 dark:hover:bg-white/10 text-[#5f6368] dark:text-[#9aa0a6] flex items-center justify-center cursor-pointer"
               >
                 <Star
@@ -85,7 +87,7 @@ export const NoteCard: React.FC<NoteCardProps> = ({ note, onEdit }) => {
                   e.stopPropagation();
                   togglePin(note.id);
                 }}
-                title={note.isPinned ? 'Qadashni bekor qilish' : 'Tepaga qadash (Pin)'}
+                title={note.isPinned ? t.unpinTooltip : t.pinTooltip}
                 className={`w-7 h-7 sm:w-8 sm:h-8 rounded-full hover:bg-black/5 dark:hover:bg-white/10 flex items-center justify-center cursor-pointer ${
                   note.isPinned ? 'text-[#202124] dark:text-[#e8eaed]' : 'text-[#5f6368] dark:text-[#9aa0a6]'
                 }`}
@@ -133,7 +135,7 @@ export const NoteCard: React.FC<NoteCardProps> = ({ note, onEdit }) => {
             ))}
             {parsed.checklists.length > 6 && (
               <span className="text-[11px] text-[#80868b] dark:text-[#9aa0a6] italic">
-                +{parsed.checklists.length - 6} ta boshqa element...
+                {t.moreChecklistItems(parsed.checklists.length - 6)}
               </span>
             )}
           </div>
@@ -151,7 +153,7 @@ export const NoteCard: React.FC<NoteCardProps> = ({ note, onEdit }) => {
                 e.stopPropagation();
                 setShowColorPicker(!showColorPicker);
               }}
-              title="Rangni o'zgartirish"
+              title={t.changeColorTooltip}
               className="w-7 h-7 rounded-full hover:bg-black/5 dark:hover:bg-white/10 text-[#5f6368] dark:text-[#9aa0a6] flex items-center justify-center cursor-pointer"
             >
               <Palette className="w-3.5 h-3.5" />
@@ -175,7 +177,7 @@ export const NoteCard: React.FC<NoteCardProps> = ({ note, onEdit }) => {
                 e.stopPropagation();
                 trashNote(note.id);
               }}
-              title="Chiqindiga tashlash"
+              title={t.moveToTrashTooltip}
               className="w-7 h-7 rounded-full hover:bg-black/5 dark:hover:bg-white/10 text-[#5f6368] dark:text-[#9aa0a6] flex items-center justify-center cursor-pointer"
             >
               <Trash2 className="w-3.5 h-3.5" />
@@ -189,31 +191,31 @@ export const NoteCard: React.FC<NoteCardProps> = ({ note, onEdit }) => {
                 e.stopPropagation();
                 restoreNote(note.id);
               }}
-              title="Qayta tiklash"
+              title={t.restoreTooltip}
               className="px-2 py-1 rounded hover:bg-black/5 dark:hover:bg-white/10 text-green-600 dark:text-green-400 flex items-center gap-1 text-xs cursor-pointer font-medium"
             >
               <Undo2 className="w-3.5 h-3.5" />
-              <span>Tiklash</span>
+              <span>{t.restoreButton}</span>
             </button>
             <button
               type="button"
               onClick={(e) => {
                 e.stopPropagation();
-                if (confirm("Ushbu eslatma butunlay o'chirilsinmi?")) {
+                if (confirm(t.deletePermanentlyConfirm)) {
                   deletePermanent(note.id);
                 }
               }}
-              title="Butunlay o'chirish"
+              title={t.deletePermanentlyTooltip}
               className="px-2 py-1 rounded hover:bg-black/5 dark:hover:bg-white/10 text-red-600 dark:text-red-400 flex items-center gap-1 text-xs cursor-pointer font-medium"
             >
               <Trash2 className="w-3.5 h-3.5" />
-              <span>O'chirish</span>
+              <span>{t.deleteButton}</span>
             </button>
           </div>
         )}
 
         <span className="text-[10px] text-[#80868b] dark:text-[#9aa0a6] font-normal">
-          {new Date(note.updated_at || note.created_at).toLocaleDateString([], {
+          {new Date(note.updated_at || note.created_at).toLocaleDateString(localeTag, {
             month: 'short',
             day: 'numeric',
           })}

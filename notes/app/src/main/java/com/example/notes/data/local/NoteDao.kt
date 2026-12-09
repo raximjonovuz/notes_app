@@ -71,6 +71,22 @@ interface NoteDao {
     @Query("SELECT COUNT(*) FROM notes WHERE isTrashed = 1 AND deletedAt IS NULL AND userId = :userId")
     fun getTrashedCount(userId: Int): Flow<Int>
 
+    @Query(
+        "SELECT * FROM notes WHERE reminderAt IS NOT NULL AND isTrashed = 0 AND deletedAt IS NULL AND userId = :userId " +
+        "ORDER BY reminderAt ASC"
+    )
+    fun getReminderNotes(userId: Int): Flow<List<NoteEntity>>
+
+    @Query(
+        "SELECT * FROM notes WHERE (title LIKE '%' || :query || '%' OR content LIKE '%' || :query || '%') " +
+        "AND reminderAt IS NOT NULL AND isTrashed = 0 AND deletedAt IS NULL AND userId = :userId " +
+        "ORDER BY reminderAt ASC"
+    )
+    fun searchReminderNotes(query: String, userId: Int): Flow<List<NoteEntity>>
+
+    @Query("SELECT COUNT(*) FROM notes WHERE reminderAt IS NOT NULL AND isTrashed = 0 AND deletedAt IS NULL AND userId = :userId")
+    fun getReminderCount(userId: Int): Flow<Int>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertNote(note: NoteEntity): Long
 
@@ -215,4 +231,22 @@ interface NoteDao {
         "SELECT * FROM notes WHERE deletedAt IS NULL"
     )
     suspend fun getAllLiveNotesSync(): List<NoteEntity>
+
+    /** V6.0 — all live, non-trashed notes with a scheduled reminder. */
+    @Query(
+        "SELECT * FROM notes WHERE deletedAt IS NULL AND isTrashed = 0 AND reminderAt IS NOT NULL"
+    )
+    suspend fun getNotesWithActiveReminders(): List<NoteEntity>
+
+    /** V6.0 — update reminder fields without disturbing note text/sync conflict state. */
+    @Query(
+        "UPDATE notes SET reminderAt = :reminderAt, reminderRepeat = :reminderRepeat, " +
+        "reminderAlertMode = :reminderAlertMode WHERE id = :id"
+    )
+    suspend fun updateReminder(
+        id: Long,
+        reminderAt: Long?,
+        reminderRepeat: String,
+        reminderAlertMode: String
+    )
 }

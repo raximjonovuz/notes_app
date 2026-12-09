@@ -75,7 +75,13 @@ import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.StarBorder
 import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.Alarm
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.outlined.NotificationsNone
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.TextFields
 import androidx.compose.material.icons.filled.Title
@@ -107,6 +113,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -155,6 +162,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.net.toUri
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.notes.ui.i18n.LanguageManager
+import com.example.notes.ui.i18n.appStrings
 import com.example.notes.ui.theme.noteCardColor
 import com.example.notes.ui.theme.noteCardOnColor
 import com.example.notes.ui.theme.notesHeaderBackground
@@ -179,12 +188,13 @@ private fun persistReadPermission(context: Context, uri: Uri) {
  * header (`<s|a|l|k>S<ranges>`) so the recipient sees the actual text.
  */
 private fun shareNote(context: Context, title: String, content: String) {
+    val s = LanguageManager.currentStrings(context)
     val intent = Intent(Intent.ACTION_SEND).apply {
         type = "text/plain"
-        putExtra(Intent.EXTRA_SUBJECT, title.ifBlank { "Note" })
+        putExtra(Intent.EXTRA_SUBJECT, title.ifBlank { s.defaultNoteSubject })
         putExtra(Intent.EXTRA_TEXT, content)
     }
-    val chooser = Intent.createChooser(intent, "Share note")
+    val chooser = Intent.createChooser(intent, s.shareNoteChooser)
     chooser.flags = Intent.FLAG_ACTIVITY_NEW_TASK
     context.startActivity(chooser)
 }
@@ -234,6 +244,7 @@ fun NoteEditScreen(
     val failedImageUris by viewModel.failedImageUris.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     val context = LocalContext.current
+    val s = appStrings()
     val firstBlockFocusRequester = remember { FocusRequester() }
     var menuExpanded by remember { mutableStateOf(false) }
     var bgColorPickerVisible by remember { mutableStateOf(false) }
@@ -242,6 +253,39 @@ fun NoteEditScreen(
     var showDeleteConfirm by remember { mutableStateOf(false) }
     var noteDetailsVisible by remember { mutableStateOf(false) }
     var insertFormatVisible by remember { mutableStateOf(false) }
+    var reminderSheetVisible by remember { mutableStateOf(false) }
+    var inNoteSearchActive by remember { mutableStateOf(false) }
+    var inNoteSearchQuery by remember { mutableStateOf("") }
+    var inNoteMatchIndex by remember { mutableIntStateOf(0) }
+    val inNoteSearchFocusRequester = remember { FocusRequester() }
+
+    val inNoteMatches = remember(state.blocks, inNoteSearchActive, inNoteSearchQuery) {
+        val q = inNoteSearchQuery.trim()
+        if (!inNoteSearchActive || q.isEmpty()) emptyList()
+        else buildList {
+            for (block in state.blocks) {
+                if (block is ContentBlock.TextBlock && block.text.isNotEmpty()) {
+                    var idx = 0
+                    while (idx < block.text.length) {
+                        val found = block.text.indexOf(q, startIndex = idx, ignoreCase = true)
+                        if (found < 0) break
+                        val end = (found + q.length).coerceAtMost(block.text.length)
+                        add(Triple(block.id, found, end))
+                        idx = end
+                    }
+                }
+            }
+        }
+    }
+    LaunchedEffect(inNoteSearchActive) {
+        if (inNoteSearchActive) {
+            runCatching { inNoteSearchFocusRequester.requestFocus() }
+        }
+    }
+    LaunchedEffect(inNoteMatches.size) {
+        if (inNoteMatches.isEmpty()) inNoteMatchIndex = 0
+        else if (inNoteMatchIndex >= inNoteMatches.size) inNoteMatchIndex = 0
+    }
 
     // For a brand new note, seed an empty TextBlock so the content editor
     // has a target for the user to type into. Auto-focus the first block.
@@ -281,7 +325,7 @@ fun NoteEditScreen(
             }
             is SaveStatus.Failed -> {
                 snackbarHostState.showSnackbar(
-                    message = "Save failed: ${s.message}",
+                    message = LanguageManager.currentStrings(context).saveFailedMessage(s.message),
                     duration = androidx.compose.material3.SnackbarDuration.Long,
                     withDismissAction = true
                 )
@@ -327,11 +371,7 @@ fun NoteEditScreen(
             idx
         } else 0
     } ?: 0
-    val activeFontSize = when (val ab = activeBlock) {
-        is ContentBlock.TextBlock ->
-            ab.fontSizesByLine[activeLineIdx] ?: ab.fontSize
-        else -> 1
-    }
+    val activeFontSizeSp = activeBlock?.let { viewModel.effectiveFontSizeSp(it) } ?: 16
     val activeTextAlign = activeBlock?.textAlign ?: 0
     val activeListType = when (val ab = activeBlock) {
         is ContentBlock.TextBlock ->
@@ -372,28 +412,13 @@ fun NoteEditScreen(
         pos: Int,
         attribute: StyleAttribute
     ): Boolean {
-        // Anchor first — a pending toggle sets bold=true even though no
-        // character is covered yet.
-        val anchor = ranges.firstOrNull {
-            it.start == pos && it.end == pos && it.isStyled
-        }
-        if (anchor != null) {
-            return when (attribute) {
-                StyleAttribute.BOLD -> anchor.bold
-                StyleAttribute.ITALIC -> anchor.italic
-                StyleAttribute.UNDERLINE -> anchor.underline
-                StyleAttribute.STRIKETHROUGH -> anchor.strikethrough
-                StyleAttribute.COLOR -> anchor.colorIndex != 0
-            }
-        }
-        val covering = ranges.find { it.start <= pos && pos < it.end }
-            ?: return false
+        val stateAtCaret = StyleRanges.attributeAt(ranges, pos)
         return when (attribute) {
-            StyleAttribute.BOLD -> covering.bold
-            StyleAttribute.ITALIC -> covering.italic
-            StyleAttribute.UNDERLINE -> covering.underline
-            StyleAttribute.STRIKETHROUGH -> covering.strikethrough
-            StyleAttribute.COLOR -> covering.colorIndex != 0
+            StyleAttribute.BOLD -> stateAtCaret.bold
+            StyleAttribute.ITALIC -> stateAtCaret.italic
+            StyleAttribute.UNDERLINE -> stateAtCaret.underline
+            StyleAttribute.STRIKETHROUGH -> stateAtCaret.strikethrough
+            StyleAttribute.COLOR -> stateAtCaret.colorIndex != 0
         }
     }
 
@@ -425,17 +450,12 @@ fun NoteEditScreen(
     }
     val activeTextColor = activeRanges.let {
         if (activeSelection.collapsed) {
-            // Anchor covers pending color state too.
-            val anchor = it.firstOrNull { a ->
-                a.start == activeSelection.start && a.end == activeSelection.start && a.isStyled
-            }
-            anchor?.colorIndex
-                ?: StyleRanges.attributeAt(it, activeSelection.start).colorIndex
+            StyleRanges.attributeAt(it, activeSelection.start).colorIndex
         } else {
             // Show the color of the first styled character in the range.
             (activeSelection.min until activeSelection.max).firstNotNullOfOrNull { pos ->
-                val covering = it.find { range -> range.start <= pos && pos < range.end }
-                if (covering != null && covering.colorIndex != 0) covering.colorIndex else null
+                val c = StyleRanges.attributeAt(it, pos).colorIndex
+                if (c != 0) c else null
             } ?: 0
         }
     }
@@ -464,20 +484,20 @@ fun NoteEditScreen(
     if (showDeleteConfirm) {
         androidx.compose.material3.AlertDialog(
             onDismissRequest = { showDeleteConfirm = false },
-            title = { Text("Delete this note?") },
-            text = { Text("This note will be moved to Trash. You can restore it within the same account.") },
+            title = { Text(s.deleteNoteConfirmTitle) },
+            text = { Text(s.deleteNoteConfirmBody) },
             confirmButton = {
                 androidx.compose.material3.TextButton(onClick = {
                     showDeleteConfirm = false
                     viewModel.moveToTrash()
                     onBack()
                 }) {
-                    Text("Delete", color = MaterialTheme.colorScheme.error)
+                    Text(s.delete, color = MaterialTheme.colorScheme.error)
                 }
             },
             dismissButton = {
                 androidx.compose.material3.TextButton(onClick = { showDeleteConfirm = false }) {
-                    Text("Cancel")
+                    Text(s.cancel)
                 }
             }
         )
@@ -513,116 +533,276 @@ fun NoteEditScreen(
                     }
                 },
                 actions = {
-                    val pinScale by androidx.compose.animation.core.animateFloatAsState(
-                        targetValue = if (state.isPinned) 1.22f else 1.0f,
-                        animationSpec = androidx.compose.animation.core.spring(
-                            dampingRatio = androidx.compose.animation.core.Spring.DampingRatioMediumBouncy,
-                            stiffness = androidx.compose.animation.core.Spring.StiffnessLow
-                        ),
-                        label = "pinBounce"
-                    )
-                    IconButton(
-                        onClick = { viewModel.togglePinned() },
-                        modifier = Modifier.size(38.dp)
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(3.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(end = 4.dp)
                     ) {
-                        Icon(
-                            imageVector = if (state.isPinned) Icons.Filled.PushPin else Icons.Outlined.PushPin,
-                            contentDescription = if (state.isPinned) "Unpin" else "Pin",
-                            tint = if (state.isPinned) MaterialTheme.colorScheme.primary else onColor,
-                            modifier = Modifier.graphicsLayer {
-                                scaleX = pinScale
-                                scaleY = pinScale
-                            }
+                        val pinScale by androidx.compose.animation.core.animateFloatAsState(
+                            targetValue = if (state.isPinned) 1.15f else 1.0f,
+                            animationSpec = androidx.compose.animation.core.spring(
+                                dampingRatio = androidx.compose.animation.core.Spring.DampingRatioMediumBouncy,
+                                stiffness = androidx.compose.animation.core.Spring.StiffnessLow
+                            ),
+                            label = "pinBounce"
                         )
-                    }
-                    val starScale by androidx.compose.animation.core.animateFloatAsState(
-                        targetValue = if (state.isFavorite) 1.25f else 1.0f,
-                        animationSpec = androidx.compose.animation.core.spring(
-                            dampingRatio = androidx.compose.animation.core.Spring.DampingRatioMediumBouncy,
-                            stiffness = androidx.compose.animation.core.Spring.StiffnessLow
-                        ),
-                        label = "starBounce"
-                    )
-                    IconButton(
-                        onClick = { viewModel.toggleFavorite() },
-                        modifier = Modifier.size(38.dp)
-                    ) {
-                        Icon(
-                            imageVector = if (state.isFavorite) Icons.Filled.Star else Icons.Filled.StarBorder,
-                            contentDescription = "Favorite",
-                            tint = if (state.isFavorite) Color(0xFFF4B400) else onColor,
-                            modifier = Modifier.graphicsLayer {
-                                scaleX = starScale
-                                scaleY = starScale
-                            }
-                        )
-                    }
-                    IconButton(
-                        onClick = { viewModel.undo() },
-                        enabled = canUndo,
-                        modifier = Modifier.size(38.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.Undo,
-                            contentDescription = "Undo",
-                            tint = if (canUndo) onColor else onColor.copy(alpha = 0.38f)
-                        )
-                    }
-                    IconButton(
-                        onClick = { viewModel.redo() },
-                        enabled = canRedo,
-                        modifier = Modifier.size(38.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.Redo,
-                            contentDescription = "Redo",
-                            tint = if (canRedo) onColor else onColor.copy(alpha = 0.38f)
-                        )
-                    }
-                    Box {
-                        IconButton(
-                            onClick = { menuExpanded = true },
-                            modifier = Modifier.size(38.dp)
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(
+                                    if (state.isPinned) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.78f)
+                                    else Color.Transparent
+                                )
+                                .clickable { viewModel.togglePinned() },
+                            contentAlignment = Alignment.Center
                         ) {
                             Icon(
-                                imageVector = Icons.Filled.MoreVert,
-                                contentDescription = "More options",
-                                tint = onColor
+                                imageVector = if (state.isPinned) Icons.Filled.PushPin else Icons.Outlined.PushPin,
+                                contentDescription = if (state.isPinned) "Unpin" else "Pin",
+                                tint = if (state.isPinned) MaterialTheme.colorScheme.primary else onColor.copy(alpha = 0.8f),
+                                modifier = Modifier
+                                    .size(21.dp)
+                                    .graphicsLayer {
+                                        scaleX = pinScale
+                                        scaleY = pinScale
+                                    }
                             )
                         }
+
+                        val starScale by androidx.compose.animation.core.animateFloatAsState(
+                            targetValue = if (state.isFavorite) 1.18f else 1.0f,
+                            animationSpec = androidx.compose.animation.core.spring(
+                                dampingRatio = androidx.compose.animation.core.Spring.DampingRatioMediumBouncy,
+                                stiffness = androidx.compose.animation.core.Spring.StiffnessLow
+                            ),
+                            label = "starBounce"
+                        )
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(
+                                    if (state.isFavorite) Color(0xFFF4B400).copy(alpha = 0.16f)
+                                    else Color.Transparent
+                                )
+                                .clickable { viewModel.toggleFavorite() },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = if (state.isFavorite) Icons.Filled.Star else Icons.Filled.StarBorder,
+                                contentDescription = "Favorite",
+                                tint = if (state.isFavorite) Color(0xFFF4B400) else onColor.copy(alpha = 0.8f),
+                                modifier = Modifier
+                                    .size(22.dp)
+                                    .graphicsLayer {
+                                        scaleX = starScale
+                                        scaleY = starScale
+                                    }
+                            )
+                        }
+
+                        val reminderAt = state.reminderAt
+                        val hasReminder = reminderAt != null
+                        val isOverdue = reminderAt != null && reminderAt < System.currentTimeMillis()
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(
+                                    when {
+                                        isOverdue -> MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.85f)
+                                        hasReminder -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.78f)
+                                        else -> Color.Transparent
+                                    }
+                                )
+                                .clickable { reminderSheetVisible = true },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = if (hasReminder) Icons.Filled.NotificationsActive else Icons.Outlined.NotificationsNone,
+                                contentDescription = "Eslatma",
+                                tint = when {
+                                    isOverdue -> MaterialTheme.colorScheme.error
+                                    hasReminder -> MaterialTheme.colorScheme.primary
+                                    else -> onColor.copy(alpha = 0.8f)
+                                },
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable(enabled = canUndo) { viewModel.undo() },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.Undo,
+                                contentDescription = "Undo",
+                                tint = if (canUndo) onColor else onColor.copy(alpha = 0.25f),
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable(enabled = canRedo) { viewModel.redo() },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.Redo,
+                                contentDescription = "Redo",
+                                tint = if (canRedo) onColor else onColor.copy(alpha = 0.25f),
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+
+                        Box {
+                            Box(
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable { menuExpanded = true },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.MoreVert,
+                                    contentDescription = "More options",
+                                    tint = onColor.copy(alpha = 0.85f),
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
                         DropdownMenu(
                             expanded = menuExpanded,
-                            onDismissRequest = { menuExpanded = false }
+                            onDismissRequest = { menuExpanded = false },
+                            shape = RoundedCornerShape(18.dp),
+                            containerColor = MaterialTheme.colorScheme.surface,
+                            tonalElevation = 4.dp,
+                            shadowElevation = 8.dp,
+                            border = androidx.compose.foundation.BorderStroke(
+                                1.dp,
+                                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                            )
                         ) {
                             DropdownMenuItem(
-                                text = { Text("Note details") },
+                                text = {
+                                    Text(
+                                        text = "Qayd ichida qidirish",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                },
                                 leadingIcon = {
-                                    Icon(Icons.Filled.Info, contentDescription = null)
+                                    Box(
+                                        modifier = Modifier
+                                            .size(32.dp)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Search,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                },
+                                onClick = {
+                                    menuExpanded = false
+                                    inNoteSearchActive = true
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = s.noteDetailsMenu,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                },
+                                leadingIcon = {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(32.dp)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Info,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
                                 },
                                 onClick = {
                                     menuExpanded = false
                                     noteDetailsVisible = true
                                 }
                             )
-                            HorizontalDivider()
                             DropdownMenuItem(
-                                text = { Text("Share") },
+                                text = {
+                                    Text(
+                                        text = s.share,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                },
                                 leadingIcon = {
-                                    Icon(Icons.Filled.Share, contentDescription = null)
+                                    Box(
+                                        modifier = Modifier
+                                            .size(32.dp)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Share,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
                                 },
                                 onClick = {
                                     menuExpanded = false
                                     shareNote(context, state.title, state.content)
                                 }
                             )
+                            HorizontalDivider(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                            )
                             DropdownMenuItem(
-                                text = { Text("Delete") },
-                                leadingIcon = {
-                                    Icon(
-                                        Icons.Filled.Delete,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.error
+                                text = {
+                                    Text(
+                                        text = s.delete,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.Medium,
+                                        color = MaterialTheme.colorScheme.error
                                     )
+                                },
+                                leadingIcon = {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(32.dp)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.65f)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Delete,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.error,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
                                 },
                                 onClick = {
                                     menuExpanded = false
@@ -630,6 +810,7 @@ fun NoteEditScreen(
                                 }
                             )
                         }
+                    }
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
@@ -649,6 +830,118 @@ fun NoteEditScreen(
                 .padding(horizontal = 18.dp, vertical = 6.dp)
                 .imePadding()
         ) {
+            if (inNoteSearchActive) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    shadowElevation = 4.dp,
+                    border = androidx.compose.foundation.BorderStroke(
+                        1.dp,
+                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Search,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        BasicTextField(
+                            value = inNoteSearchQuery,
+                            onValueChange = {
+                                inNoteSearchQuery = it
+                                inNoteMatchIndex = 0
+                            },
+                            singleLine = true,
+                            textStyle = MaterialTheme.typography.bodyMedium.copy(
+                                color = MaterialTheme.colorScheme.onSurface
+                            ),
+                            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                            modifier = Modifier
+                                .weight(1f)
+                                .focusRequester(inNoteSearchFocusRequester),
+                            decorationBox = { inner ->
+                                Box {
+                                    if (inNoteSearchQuery.isEmpty()) {
+                                        Text(
+                                            text = "Qayd ichida qidirish...",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    inner()
+                                }
+                            }
+                        )
+                        if (inNoteSearchQuery.isNotBlank()) {
+                            val total = inNoteMatches.size
+                            val currentDisp = if (total == 0) 0 else (inNoteMatchIndex + 1)
+                            Text(
+                                text = "$currentDisp / $total",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (total == 0) MaterialTheme.colorScheme.error
+                                else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        IconButton(
+                            onClick = {
+                                if (inNoteMatches.isNotEmpty()) {
+                                    inNoteMatchIndex = if (inNoteMatchIndex <= 0) inNoteMatches.lastIndex else inNoteMatchIndex - 1
+                                }
+                            },
+                            enabled = inNoteMatches.isNotEmpty(),
+                            modifier = Modifier.size(30.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.KeyboardArrowUp,
+                                contentDescription = "Oldingi",
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                        IconButton(
+                            onClick = {
+                                if (inNoteMatches.isNotEmpty()) {
+                                    inNoteMatchIndex = (inNoteMatchIndex + 1) % inNoteMatches.size
+                                }
+                            },
+                            enabled = inNoteMatches.isNotEmpty(),
+                            modifier = Modifier.size(30.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.KeyboardArrowDown,
+                                contentDescription = "Keyingi",
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                        IconButton(
+                            onClick = {
+                                inNoteSearchActive = false
+                                inNoteSearchQuery = ""
+                                inNoteMatchIndex = 0
+                            },
+                            modifier = Modifier.size(30.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Close,
+                                contentDescription = "Yopish",
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
             BasicTextField(
                 value = TextFieldValue(
                     text = state.title,
@@ -673,7 +966,7 @@ fun NoteEditScreen(
                     Box(modifier = Modifier.fillMaxWidth()) {
                         if (state.title.isEmpty()) {
                             Text(
-                                text = "Title",
+                                text = s.titlePlaceholder,
                                 style = MaterialTheme.typography.headlineSmall.copy(
                                     fontSize = 22.sp,
                                     fontWeight = FontWeight.Bold
@@ -686,11 +979,58 @@ fun NoteEditScreen(
                 }
             )
 
+            val activeReminderAt = state.reminderAt
+            if (activeReminderAt != null) {
+                val isOverdue = activeReminderAt < System.currentTimeMillis()
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = if (isOverdue) {
+                        MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.85f)
+                    } else {
+                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
+                    },
+                    modifier = Modifier
+                        .padding(bottom = 8.dp)
+                        .clickable { reminderSheetVisible = true }
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (state.reminderAlertMode == com.example.notes.alarm.NoteAlarmScheduler.ALERT_ALARM) {
+                                androidx.compose.material.icons.Icons.Filled.Alarm
+                            } else {
+                                androidx.compose.material.icons.Icons.Filled.NotificationsActive
+                            },
+                            contentDescription = null,
+                            modifier = Modifier.size(15.dp),
+                            tint = if (isOverdue) {
+                                MaterialTheme.colorScheme.error
+                            } else {
+                                MaterialTheme.colorScheme.onPrimaryContainer
+                            }
+                        )
+                        Text(
+                            text = com.example.notes.ui.components.formatReminderLabel(activeReminderAt),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (isOverdue) {
+                                MaterialTheme.colorScheme.onErrorContainer
+                            } else {
+                                MaterialTheme.colorScheme.onPrimaryContainer
+                            }
+                        )
+                    }
+                }
+            }
+
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f)
             ) {
+                val currentActiveMatch = inNoteMatches.getOrNull(inNoteMatchIndex)
                 BlocksEditor(
                     blocks = state.blocks,
                     activeBlockId = state.activeBlockId,
@@ -700,8 +1040,10 @@ fun NoteEditScreen(
                     onTapImage = { uri -> fullScreenImageUri = uri },
                     failedImageUris = failedImageUris,
                     onRetryImageUpload = { uri -> viewModel.retryImageUpload(uri) },
-                    autoFocusFirstBlock = true,
-                    autoFocusRequester = firstBlockFocusRequester
+                    autoFocusFirstBlock = !inNoteSearchActive,
+                    autoFocusRequester = firstBlockFocusRequester,
+                    inNoteSearchQuery = if (inNoteSearchActive) inNoteSearchQuery else "",
+                    activeMatch = currentActiveMatch
                 )
             }
 
@@ -711,7 +1053,7 @@ fun NoteEditScreen(
             // (the screen Column has `imePadding()`, so the toolbar —
             // which is the last child — rises with the IME).
             EditorToolbar(
-                activeFontSize = activeFontSize,
+                activeFontSizeSp = activeFontSizeSp,
                 isBoldActive = isBoldActive,
                 isItalicActive = isItalicActive,
                 isUnderlineActive = isUnderlineActive,
@@ -727,9 +1069,27 @@ fun NoteEditScreen(
                 onStrikethroughClick = viewModel::toggleStrikethrough,
                 onDecreaseSizeClick = viewModel::decreaseTextSize,
                 onIncreaseSizeClick = viewModel::increaseTextSize,
+                onSelectFontSizeSp = viewModel::setTextSizeSp,
                 onShowTextColorPicker = { textColorPickerVisible = true }
             )
         }
+    }
+
+    if (reminderSheetVisible) {
+        com.example.notes.ui.components.ReminderPickerSheet(
+            initialReminderAt = state.reminderAt,
+            initialRepeat = state.reminderRepeat,
+            initialAlertMode = state.reminderAlertMode,
+            onDismiss = { reminderSheetVisible = false },
+            onSave = { reminderAt, repeat, alertMode ->
+                reminderSheetVisible = false
+                viewModel.setReminder(context, reminderAt, repeat, alertMode)
+            },
+            onRemove = {
+                reminderSheetVisible = false
+                viewModel.clearReminder(context)
+            }
+        )
     }
 
     if (noteDetailsVisible) {
@@ -737,6 +1097,10 @@ fun NoteEditScreen(
             state = state,
             onTogglePin = { viewModel.togglePinned() },
             onToggleFavorite = { viewModel.toggleFavorite() },
+            onEditReminder = {
+                noteDetailsVisible = false
+                reminderSheetVisible = true
+            },
             onMoveToTrash = {
                 noteDetailsVisible = false
                 viewModel.moveToTrash()
@@ -776,18 +1140,18 @@ fun NoteEditScreen(
             shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
         ) {
             ColorPickerSheet(
-                title = "Note color",
+                title = s.noteColorTitle,
                 swatches = listOf(
-                    "Default" to noteCardColor(0),
-                    "Yellow" to noteCardColor(1),
-                    "Blue" to noteCardColor(2),
-                    "Pink" to noteCardColor(3),
-                    "Green" to noteCardColor(4),
-                    "Orange" to noteCardColor(5),
-                    "Purple" to noteCardColor(6),
-                    "Red" to noteCardColor(7),
-                    "Teal" to noteCardColor(8),
-                    "Clay" to noteCardColor(9)
+                    s.colorDefault to noteCardColor(0),
+                    s.colorYellow to noteCardColor(1),
+                    s.colorBlue to noteCardColor(2),
+                    s.colorPink to noteCardColor(3),
+                    s.colorGreen to noteCardColor(4),
+                    s.colorOrange to noteCardColor(5),
+                    s.colorPurple to noteCardColor(6),
+                    s.colorRed to noteCardColor(7),
+                    s.colorTeal to noteCardColor(8),
+                    s.colorClay to noteCardColor(9)
                 ),
                 currentIndex = state.backgroundColor,
                 onSelect = { index ->
@@ -807,14 +1171,14 @@ fun NoteEditScreen(
             shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
         ) {
             ColorPickerSheet(
-                title = "Text color",
+                title = s.textColorTitle,
                 swatches = listOf(
-                    "Auto" to MaterialTheme.colorScheme.onSurface,
-                    "Red" to textColorFor(1),
-                    "Green" to textColorFor(2),
-                    "Blue" to textColorFor(3),
-                    "Purple" to textColorFor(4),
-                    "Orange" to textColorFor(5)
+                    s.colorAuto to MaterialTheme.colorScheme.onSurface,
+                    s.colorRed to textColorFor(1),
+                    s.colorGreen to textColorFor(2),
+                    s.colorBlue to textColorFor(3),
+                    s.colorPurple to textColorFor(4),
+                    s.colorOrange to textColorFor(5)
                 ),
                 currentIndex = activeTextColor,
                 onSelect = { index ->
@@ -874,9 +1238,10 @@ private fun SaveStatusIndicator(saveStatus: SaveStatus) {
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun EditorToolbar(
-    activeFontSize: Int,
+    activeFontSizeSp: Int,
     isBoldActive: Boolean,
     isItalicActive: Boolean,
     isUnderlineActive: Boolean,
@@ -892,123 +1257,320 @@ private fun EditorToolbar(
     onStrikethroughClick: () -> Unit,
     onDecreaseSizeClick: () -> Unit,
     onIncreaseSizeClick: () -> Unit,
+    onSelectFontSizeSp: (Int) -> Unit,
     onShowTextColorPicker: () -> Unit
 ) {
-    Row(
+    var fontSizeMenuExpanded by remember { mutableStateOf(false) }
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surface,
+        shadowElevation = 6.dp,
+        tonalElevation = 1.dp,
+        border = androidx.compose.foundation.BorderStroke(
+            width = 1.dp,
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+        ),
         modifier = Modifier
             .fillMaxWidth()
-            .background(
-                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
-            )
-            .horizontalScroll(rememberScrollState())
-            .padding(horizontal = 4.dp, vertical = 2.dp),
-        horizontalArrangement = Arrangement.spacedBy(2.dp),
-        verticalAlignment = Alignment.CenterVertically
+            .padding(top = 6.dp, bottom = 6.dp)
     ) {
-        ToolbarIconButton(
-            imageVector = Icons.Filled.Image,
-            contentDescription = "Image",
-            onClick = onAddImage
-        )
-
-        ToolbarDivider()
-
-        ToolbarIconButton(
-            imageVector = Icons.Filled.FormatColorFill,
-            contentDescription = "Background color",
-            onClick = onBackgroundColorClick
-        )
-
-        ToolbarIconButton(
-            imageVector = Icons.Filled.FormatColorText,
-            contentDescription = "Text color",
-            onClick = onShowTextColorPicker,
-            active = activeTextColorIndex != 0,
-            tint = if (activeTextColorIndex != 0)
-                textColorFor(activeTextColorIndex)
-            else MaterialTheme.colorScheme.onSurface
-        )
-
-        ToolbarDivider()
-
-        ToolbarIconButton(
-            imageVector = Icons.Filled.FormatBold,
-            contentDescription = "Bold",
-            onClick = onBoldClick,
-            active = isBoldActive
-        )
-        ToolbarIconButton(
-            imageVector = Icons.Filled.FormatItalic,
-            contentDescription = "Italic",
-            onClick = onItalicClick,
-            active = isItalicActive
-        )
-        ToolbarIconButton(
-            imageVector = Icons.Filled.FormatUnderlined,
-            contentDescription = "Underline",
-            onClick = onUnderlineClick,
-            active = isUnderlineActive
-        )
-        ToolbarIconButton(
-            imageVector = Icons.Filled.FormatStrikethrough,
-            contentDescription = "Strike",
-            onClick = onStrikethroughClick,
-            active = isStrikethroughActive
-        )
-
-        ToolbarDivider()
-
-        IconButton(
-            onClick = onDecreaseSizeClick,
-            modifier = Modifier.size(36.dp)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 6.dp, vertical = 5.dp),
+            horizontalArrangement = Arrangement.spacedBy(3.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Icon(
-                imageVector = Icons.Filled.TextDecrease,
-                contentDescription = "Decrease text size",
-                tint = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.size(20.dp)
-            )
-        }
-        Box(
-            modifier = Modifier.size(width = 44.dp, height = 36.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(
-                    text = "Aa",
-                    style = TextStyle(
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 16.sp
-                    ),
-                    color = MaterialTheme.colorScheme.onSurface
+            FloatingToolbarButton(
+                tooltip = "Rasm qo'shish",
+                onClick = onAddImage
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Image,
+                    contentDescription = "Rasm qo'shish",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(19.dp)
                 )
-                Text(
-                    text = textSizeLabelFor(activeFontSize),
-                    style = TextStyle(fontSize = 9.sp),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+            }
+
+            ToolbarDivider()
+
+            // Background / Highlight color button
+            FloatingToolbarButton(
+                tooltip = "Fon rangi",
+                onClick = onBackgroundColorClick
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.FormatColorFill,
+                    contentDescription = "Fon rangi",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(19.dp)
+                )
+            }
+
+            // Text color button: letter 'A' + underline bar colored in the actual chosen color (no blue circle!)
+            val chosenTextColor = if (activeTextColorIndex != 0) {
+                textColorFor(activeTextColorIndex)
+            } else {
+                MaterialTheme.colorScheme.onSurface
+            }
+            FloatingToolbarButton(
+                tooltip = "Matn rangi",
+                onClick = onShowTextColorPicker
+            ) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
+                ) {
+                    Text(
+                        text = "A",
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = chosenTextColor,
+                        lineHeight = 16.sp
+                    )
+                    Box(
+                        modifier = Modifier
+                            .width(15.dp)
+                            .height(2.5.dp)
+                            .clip(RoundedCornerShape(2.dp))
+                            .background(chosenTextColor)
+                    )
+                }
+            }
+
+            ToolbarDivider()
+
+            // Formatting buttons — light blue rounded-square active state (Notion / Google Docs style)
+            FloatingToolbarButton(
+                tooltip = "Qalin (Bold)",
+                active = isBoldActive,
+                onClick = onBoldClick
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.FormatBold,
+                    contentDescription = "Bold",
+                    tint = if (isBoldActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+            FloatingToolbarButton(
+                tooltip = "Qiya (Italic)",
+                active = isItalicActive,
+                onClick = onItalicClick
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.FormatItalic,
+                    contentDescription = "Italic",
+                    tint = if (isItalicActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+            FloatingToolbarButton(
+                tooltip = "Tagiga chizish",
+                active = isUnderlineActive,
+                onClick = onUnderlineClick
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.FormatUnderlined,
+                    contentDescription = "Underline",
+                    tint = if (isUnderlineActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+            FloatingToolbarButton(
+                tooltip = "Ustidan chizish",
+                active = isStrikethroughActive,
+                onClick = onStrikethroughClick
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.FormatStrikethrough,
+                    contentDescription = "Strikethrough",
+                    tint = if (isStrikethroughActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+
+            ToolbarDivider()
+
+            // Modern compact font-size stepper pill: [ - | Current Size | + ] (10..48, step 2)
+            // Tapping the current size opens a sleek font-size picker!
+            Box {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                    modifier = Modifier.height(36.dp)
+                ) {
+                    val canDec = activeFontSizeSp > 10
+                    val canInc = activeFontSizeSp < 48
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(horizontal = 2.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(30.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable(enabled = canDec, onClick = onDecreaseSizeClick),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "−",
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (canDec) MaterialTheme.colorScheme.onSurface
+                                else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.28f)
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .height(30.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable { fontSizeMenuExpanded = true }
+                                .padding(horizontal = 7.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = activeFontSizeSp.toString(),
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .size(30.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable(enabled = canInc, onClick = onIncreaseSizeClick),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "+",
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (canInc) MaterialTheme.colorScheme.onSurface
+                                else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.28f)
+                            )
+                        }
+                    }
+                }
+
+                DropdownMenu(
+                    expanded = fontSizeMenuExpanded,
+                    onDismissRequest = { fontSizeMenuExpanded = false },
+                    shape = RoundedCornerShape(16.dp),
+                    containerColor = MaterialTheme.colorScheme.surface,
+                    shadowElevation = 8.dp
+                ) {
+                    val presets = listOf(10, 12, 14, 16, 18, 20, 24, 28, 32, 36, 42, 48)
+                    Column(
+                        modifier = Modifier.padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = "Shrift o'lchami",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
+                        )
+                        presets.chunked(4).forEach { rowSizes ->
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                rowSizes.forEach { sizeVal ->
+                                    val isCurrent = sizeVal == activeFontSizeSp
+                                    Surface(
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = if (isCurrent) {
+                                            MaterialTheme.colorScheme.primaryContainer
+                                        } else {
+                                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
+                                        },
+                                        modifier = Modifier
+                                            .width(46.dp)
+                                            .height(34.dp)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .clickable {
+                                                fontSizeMenuExpanded = false
+                                                onSelectFontSizeSp(sizeVal)
+                                            }
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Text(
+                                                text = sizeVal.toString(),
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium,
+                                                color = if (isCurrent) {
+                                                    MaterialTheme.colorScheme.primary
+                                                } else {
+                                                    MaterialTheme.colorScheme.onSurface
+                                                }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            ToolbarDivider()
+
+            FloatingToolbarButton(
+                tooltip = "Ro'yxat (Checklist)",
+                active = isChecklistActive,
+                onClick = onToggleChecklist
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.CheckBox,
+                    contentDescription = "Checklist",
+                    tint = if (isChecklistActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(19.dp)
                 )
             }
         }
-        IconButton(
-            onClick = onIncreaseSizeClick,
-            modifier = Modifier.size(36.dp)
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun FloatingToolbarButton(
+    tooltip: String,
+    active: Boolean = false,
+    onClick: () -> Unit,
+    content: @Composable () -> Unit
+) {
+    androidx.compose.material3.TooltipBox(
+        positionProvider = androidx.compose.material3.TooltipDefaults.rememberPlainTooltipPositionProvider(),
+        tooltip = {
+            Surface(
+                shape = RoundedCornerShape(8.dp),
+                color = MaterialTheme.colorScheme.inverseSurface,
+                shadowElevation = 4.dp
+            ) {
+                Text(
+                    text = tooltip,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.inverseOnSurface,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                )
+            }
+        },
+        state = androidx.compose.material3.rememberTooltipState()
+    ) {
+        Box(
+            modifier = Modifier
+                .size(36.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(
+                    if (active) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.78f)
+                    else Color.Transparent
+                )
+                .clickable(onClick = onClick),
+            contentAlignment = Alignment.Center
         ) {
-            Icon(
-                imageVector = Icons.Filled.TextIncrease,
-                contentDescription = "Increase text size",
-                tint = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.size(20.dp)
-            )
+            content()
         }
-
-        ToolbarDivider()
-
-        ToolbarIconButton(
-            imageVector = Icons.Filled.CheckBox,
-            contentDescription = "Checklist",
-            onClick = onToggleChecklist,
-            active = isChecklistActive
-        )
     }
 }
 
@@ -1053,10 +1615,23 @@ private fun BlocksEditor(
     failedImageUris: Set<String> = emptySet(),
     onRetryImageUpload: (uri: String) -> Unit = {},
     autoFocusFirstBlock: Boolean = false,
-    autoFocusRequester: FocusRequester? = null
+    autoFocusRequester: FocusRequester? = null,
+    inNoteSearchQuery: String = "",
+    activeMatch: Triple<String, Int, Int>? = null
 ) {
     val scrollState = rememberScrollState()
     val defaultStyle = LocalTextStyle.current
+    val s = appStrings()
+
+    // Smoothly scroll toward the active search match in long notes
+    LaunchedEffect(activeMatch) {
+        val match = activeMatch ?: return@LaunchedEffect
+        val targetBlock = blocks.firstOrNull { it.id == match.first } as? ContentBlock.TextBlock ?: return@LaunchedEffect
+        val totalLen = targetBlock.text.length.coerceAtLeast(1)
+        val fraction = (match.second.toFloat() / totalLen.toFloat()).coerceIn(0f, 1f)
+        val targetScroll = (scrollState.maxValue * fraction).toInt()
+        scrollState.animateScrollTo(targetScroll)
+    }
 
     Column(
         modifier = Modifier
@@ -1065,7 +1640,7 @@ private fun BlocksEditor(
     ) {
         if (blocks.isEmpty()) {
             Text(
-                text = "Note",
+                text = s.defaultNoteSubject,
                 style = defaultStyle.copy(color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f))
             )
             return
@@ -1082,13 +1657,19 @@ private fun BlocksEditor(
                         val paragraphs = v3Text?.paragraphs ?: EditorResolver.computeParagraphRuns(block.text)
                         val spans = v3Text?.spans ?: emptyList()
 
+                        val matchRangeForBlock = if (activeMatch != null && activeMatch.first == block.id) {
+                            TextRange(activeMatch.second, activeMatch.third)
+                        } else null
                         RichTextBlockEditor(
                             value = block.value,
                             paragraphs = paragraphs,
                             spans = spans,
                             onValueChange = { v -> onBlockValueChange(block.id, v) },
+                            placeholder = s.typeHerePlaceholder,
                             onBlockFocused = { onBlockFocused(block.id) },
-                            focusRequester = if (autoFocusFirstBlock && idx == 0) autoFocusRequester else null
+                            focusRequester = if (autoFocusFirstBlock && idx == 0) autoFocusRequester else null,
+                            searchQuery = inNoteSearchQuery,
+                            activeMatchRange = matchRangeForBlock
                         )
                     } else if (block.isChecklist) {
                         ChecklistBlockEditor(
@@ -1221,7 +1802,7 @@ private fun TextBlockEditor(
             Box(modifier = Modifier.fillMaxWidth()) {
                 if (block.text.isEmpty()) {
                     Text(
-                        text = "Type here...",
+                        text = appStrings().typeHerePlaceholder,
                         style = baseStyle.copy(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             textAlign = baseStyle.textAlign ?: TextAlign.Start
@@ -1336,7 +1917,7 @@ private fun ListBlockEditor(
                 Box(modifier = Modifier.fillMaxWidth()) {
                     if (block.text.isEmpty()) {
                         Text(
-                            text = "List item",
+                            text = appStrings().listItemPlaceholder,
                             style = baseStyle.copy(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -1706,10 +2287,11 @@ private fun ChecklistLineRow(
             decorationBox = { inner ->
                 Box(modifier = Modifier.fillMaxWidth()) {
                     if (item.text.isEmpty()) {
+                        val s = appStrings()
                         val placeholder = when {
-                            isOnlyLine && item.hasCheckbox -> "Ro'yxat elementi..."
-                            isOnlyLine && !item.hasCheckbox -> "Matn kiriting..."
-                            isLastLine && item.hasCheckbox -> "Ro'yxat elementi..."
+                            isOnlyLine && item.hasCheckbox -> s.checklistItemPlaceholder
+                            isOnlyLine && !item.hasCheckbox -> s.enterTextPlaceholder
+                            isLastLine && item.hasCheckbox -> s.checklistItemPlaceholder
                             else -> null
                         }
                         if (placeholder != null) {
@@ -1822,6 +2404,7 @@ private fun InlineImage(
         // rendered for images whose upload actually failed, so a
         // healthy note is completely unaffected.
         if (uploadFailed) {
+            val s = appStrings()
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1839,14 +2422,14 @@ private fun InlineImage(
                 )
                 Spacer(Modifier.size(8.dp))
                 Text(
-                    text = "Rasm yuklanmadi, qayta urinib ko'ring",
+                    text = s.imageUploadFailedBanner,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onErrorContainer,
                     modifier = Modifier.weight(1f)
                 )
                 TextButton(onClick = onRetryUpload) {
                     Text(
-                        "Qayta urinish",
+                        s.retryAction,
                         color = MaterialTheme.colorScheme.onErrorContainer
                     )
                 }
@@ -2100,9 +2683,12 @@ private fun NoteDetailsBottomSheet(
     state: NoteEditState,
     onTogglePin: () -> Unit,
     onToggleFavorite: () -> Unit,
+    onEditReminder: () -> Unit,
     onMoveToTrash: () -> Unit,
     onDismiss: () -> Unit
 ) {
+    val s = appStrings()
+    val locale = LanguageManager.currentLocale
     val words = remember(state.content) {
         state.content.split(Regex("\\s+")).count { it.isNotBlank() }
     }
@@ -2117,7 +2703,7 @@ private fun NoteDetailsBottomSheet(
             } else 0
         }
     }
-    val dateTimeFmt = remember { java.text.SimpleDateFormat("MMM d, yyyy · HH:mm", java.util.Locale.getDefault()) }
+    val dateTimeFmt = remember(locale) { java.text.SimpleDateFormat("MMM d, yyyy · HH:mm", locale) }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -2136,13 +2722,13 @@ private fun NoteDetailsBottomSheet(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "Note details",
+                    text = s.noteDetailsMenu,
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurface
                 )
                 IconButton(onClick = onDismiss) {
-                    Icon(Icons.Filled.Close, contentDescription = "Close")
+                    Icon(Icons.Filled.Close, contentDescription = s.close)
                 }
             }
 
@@ -2155,12 +2741,12 @@ private fun NoteDetailsBottomSheet(
             ) {
                 StatCard(
                     value = "$words",
-                    label = "Words",
+                    label = s.wordsLabel,
                     modifier = Modifier.weight(1f)
                 )
                 StatCard(
-                    value = "$readTime min",
-                    label = "Read time",
+                    value = s.readTimeMin(readTime),
+                    label = s.readTimeLabel,
                     modifier = Modifier.weight(1f)
                 )
             }
@@ -2171,12 +2757,12 @@ private fun NoteDetailsBottomSheet(
             ) {
                 StatCard(
                     value = "$imageCount",
-                    label = if (imageCount == 1) "Image" else "Images",
+                    label = if (imageCount == 1) s.imageSingular else s.imagesPlural,
                     modifier = Modifier.weight(1f)
                 )
                 StatCard(
                     value = "$checklistCount",
-                    label = "Checklists",
+                    label = s.checklistsLabel,
                     modifier = Modifier.weight(1f)
                 )
             }
@@ -2188,24 +2774,28 @@ private fun NoteDetailsBottomSheet(
             // Metadata rows
             DetailInfoRow(
                 icon = Icons.Filled.CalendarToday,
-                label = "Created",
+                label = s.createdLabel,
                 value = dateTimeFmt.format(java.util.Date(state.createdAt))
             )
             DetailInfoRow(
                 icon = Icons.Filled.Schedule,
-                label = "Modified",
+                label = s.modifiedLabel,
                 value = dateTimeFmt.format(java.util.Date(state.updatedAt))
             )
-            DetailInfoRow(
-                icon = Icons.Filled.LocationOn,
-                label = "Location",
-                value = "Not set"
-            )
-            DetailInfoRow(
-                icon = Icons.Filled.Label,
-                label = "Tags",
-                value = "None"
-            )
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .clickable { onEditReminder() }
+            ) {
+                DetailInfoRow(
+                    icon = Icons.Filled.NotificationsActive,
+                    label = "Eslatma",
+                    value = state.reminderAt?.let {
+                        com.example.notes.ui.components.formatReminderLabel(it)
+                    } ?: s.notSetValue
+                )
+            }
 
             Spacer(Modifier.height(8.dp))
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -2230,7 +2820,7 @@ private fun NoteDetailsBottomSheet(
                         modifier = Modifier.size(20.dp)
                     )
                     Text(
-                        text = "Pin to top",
+                        text = s.pinToTop,
                         style = MaterialTheme.typography.bodyLarge,
                         color = MaterialTheme.colorScheme.onSurface
                     )
@@ -2259,7 +2849,7 @@ private fun NoteDetailsBottomSheet(
                         modifier = Modifier.size(20.dp)
                     )
                     Text(
-                        text = "Add to favorites",
+                        text = s.addToFavorites,
                         style = MaterialTheme.typography.bodyLarge,
                         color = MaterialTheme.colorScheme.onSurface
                     )
@@ -2292,7 +2882,7 @@ private fun NoteDetailsBottomSheet(
                         modifier = Modifier.size(20.dp)
                     )
                     Text(
-                        text = "Move to trash",
+                        text = s.moveToTrash,
                         style = MaterialTheme.typography.bodyLarge,
                         color = MaterialTheme.colorScheme.error,
                         fontWeight = FontWeight.Medium
@@ -2391,6 +2981,7 @@ private fun InsertFormatBottomSheet(
     onLink: () -> Unit,
     onDismiss: () -> Unit
 ) {
+    val s = appStrings()
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         containerColor = MaterialTheme.colorScheme.surface,
@@ -2409,19 +3000,19 @@ private fun InsertFormatBottomSheet(
             ) {
                 Column {
                     Text(
-                        text = "Insert",
+                        text = s.insertTitle,
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
-                        text = "Choose what to add to your note",
+                        text = s.insertSubtitle,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
                 IconButton(onClick = onDismiss) {
-                    Icon(Icons.Filled.Close, contentDescription = "Close")
+                    Icon(Icons.Filled.Close, contentDescription = s.close)
                 }
             }
 
@@ -2434,19 +3025,19 @@ private fun InsertFormatBottomSheet(
             ) {
                 InsertTile(
                     icon = Icons.Filled.Title,
-                    label = "Heading",
+                    label = s.insertHeading,
                     modifier = Modifier.weight(1f),
                     onClick = { onHeading(); onDismiss() }
                 )
                 InsertTile(
                     icon = Icons.Filled.FormatSize,
-                    label = "Title",
+                    label = s.insertTitleTile,
                     modifier = Modifier.weight(1f),
                     onClick = { onTitle(); onDismiss() }
                 )
                 InsertTile(
                     icon = Icons.Filled.TextFields,
-                    label = "Subtitle",
+                    label = s.insertSubtitleTile,
                     modifier = Modifier.weight(1f),
                     onClick = { onSubtitle(); onDismiss() }
                 )
@@ -2461,19 +3052,19 @@ private fun InsertFormatBottomSheet(
             ) {
                 InsertTile(
                     icon = Icons.Filled.Checklist,
-                    label = "Checklist",
+                    label = s.insertChecklist,
                     modifier = Modifier.weight(1f),
                     onClick = { onChecklist(); onDismiss() }
                 )
                 InsertTile(
                     icon = Icons.AutoMirrored.Filled.FormatListBulleted,
-                    label = "Bullet list",
+                    label = s.insertBulletList,
                     modifier = Modifier.weight(1f),
                     onClick = { onBulletList(); onDismiss() }
                 )
                 InsertTile(
                     icon = Icons.Filled.FormatListNumbered,
-                    label = "Numbered list",
+                    label = s.insertNumberedList,
                     modifier = Modifier.weight(1f),
                     onClick = { onNumberedList(); onDismiss() }
                 )
@@ -2488,19 +3079,19 @@ private fun InsertFormatBottomSheet(
             ) {
                 InsertTile(
                     icon = Icons.Filled.Code,
-                    label = "Code block",
+                    label = s.insertCodeBlock,
                     modifier = Modifier.weight(1f),
                     onClick = { onCodeBlock(); onDismiss() }
                 )
                 InsertTile(
                     icon = Icons.Filled.FormatQuote,
-                    label = "Quote",
+                    label = s.insertQuote,
                     modifier = Modifier.weight(1f),
                     onClick = { onQuote(); onDismiss() }
                 )
                 InsertTile(
                     icon = Icons.Filled.HorizontalRule,
-                    label = "Divider",
+                    label = s.insertDivider,
                     modifier = Modifier.weight(1f),
                     onClick = { onDivider(); onDismiss() }
                 )
@@ -2515,13 +3106,13 @@ private fun InsertFormatBottomSheet(
             ) {
                 InsertTile(
                     icon = Icons.Filled.Image,
-                    label = "Image",
+                    label = s.insertImage,
                     modifier = Modifier.weight(1f),
                     onClick = { onImage(); onDismiss() }
                 )
                 InsertTile(
                     icon = Icons.Filled.Link,
-                    label = "Link",
+                    label = s.insertLink,
                     modifier = Modifier.weight(1f),
                     onClick = { onLink(); onDismiss() }
                 )

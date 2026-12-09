@@ -2,6 +2,7 @@ import React, { useState, useRef, useEffect } from 'react';
 import { CheckSquare, Palette, Pin, Image as ImageIcon, X, PenTool } from 'lucide-react';
 import { useNotes } from '../context/NotesContext';
 import { useTheme } from '../context/ThemeContext';
+import { useLanguage } from '../context/LanguageContext';
 import { getColorToken } from '../types/note';
 import type { NoteColorKey } from '../types/note';
 import { ColorPickerMenu } from './ColorPickerMenu';
@@ -12,6 +13,7 @@ import { api } from '../services/api';
 export const CreateNoteBar: React.FC = () => {
   const { addNote } = useNotes();
   const { isDark } = useTheme();
+  const { t } = useLanguage();
 
   const [isExpanded, setIsExpanded] = useState(false);
   const [title, setTitle] = useState('');
@@ -282,7 +284,7 @@ export const CreateNoteBar: React.FC = () => {
       const res = await api.uploadFile(file);
       setImages((prev) => [...prev, res.url]);
     } catch (err: any) {
-      alert(`Rasm yuklashda xatolik: ${err.message}`);
+      alert(t.imageUploadError(err.message));
     } finally {
       setIsUploading(false);
     }
@@ -312,7 +314,7 @@ export const CreateNoteBar: React.FC = () => {
             onClick={() => setIsExpanded(true)}
             className="h-full flex items-center justify-between px-3 sm:px-4 text-[#5f6368] dark:text-[#9aa0a6]"
           >
-            <span className="font-normal text-xs sm:text-base">Qayd yozish...</span>
+            <span className="font-normal text-xs sm:text-base">{t.takeNotePlaceholder}</span>
             <div className="flex items-center gap-0.5" onClick={(e) => e.stopPropagation()}>
               <button
                 type="button"
@@ -320,7 +322,7 @@ export const CreateNoteBar: React.FC = () => {
                   setIsExpanded(true);
                   setIsChecklistMode(true);
                 }}
-                title="Yangi ro'yxat"
+                title={t.newChecklistTooltip}
                 className="w-8 h-8 sm:w-10 sm:h-10 rounded-full hover:bg-gray-100 dark:hover:bg-white/10 text-[#5f6368] dark:text-[#9aa0a6] flex items-center justify-center transition-colors cursor-pointer"
               >
                 <CheckSquare className="w-4 h-4 sm:w-5 sm:h-5" />
@@ -330,7 +332,7 @@ export const CreateNoteBar: React.FC = () => {
                 onClick={() => {
                   setIsExpanded(true);
                 }}
-                title="Rasm chizish"
+                title={t.drawTooltip}
                 className="w-8 h-8 sm:w-10 sm:h-10 rounded-full hover:bg-gray-100 dark:hover:bg-white/10 text-[#5f6368] dark:text-[#9aa0a6] hidden sm:flex items-center justify-center transition-colors cursor-pointer"
               >
                 <PenTool className="w-4 h-4 sm:w-5 sm:h-5" />
@@ -341,7 +343,7 @@ export const CreateNoteBar: React.FC = () => {
                   setIsExpanded(true);
                   fileInputRef.current?.click();
                 }}
-                title="Rasm qo'shish"
+                title={t.addImageTooltip}
                 className="w-8 h-8 sm:w-10 sm:h-10 rounded-full hover:bg-gray-100 dark:hover:bg-white/10 text-[#5f6368] dark:text-[#9aa0a6] flex items-center justify-center transition-colors cursor-pointer"
               >
                 <ImageIcon className="w-4 h-4 sm:w-5 sm:h-5" />
@@ -359,14 +361,14 @@ export const CreateNoteBar: React.FC = () => {
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
                 onKeyDown={handleTitleKeyDown}
-                placeholder="Sarlavha"
+                placeholder={t.titlePlaceholder}
                 className="w-full font-medium text-base text-[#202124] dark:text-[#e8eaed] placeholder-[#5f6368] dark:placeholder-[#9aa0a6] bg-transparent border-none outline-none select-text"
                 autoFocus={!isChecklistMode}
               />
               <button
                 type="button"
                 onClick={() => setIsPinned(!isPinned)}
-                title={isPinned ? 'Qadashni bekor qilish' : 'Tepaga qadash (Pin)'}
+                title={isPinned ? t.unpinTooltip : t.pinTooltip}
                 className={`w-9 h-9 rounded-full hover:bg-black/5 dark:hover:bg-white/10 flex items-center justify-center transition-colors cursor-pointer ${
                   isPinned ? 'text-[#202124] dark:text-[#e8eaed]' : 'text-[#5f6368] dark:text-[#9aa0a6]'
                 }`}
@@ -443,7 +445,7 @@ export const CreateNoteBar: React.FC = () => {
                     value={newChecklistText}
                     onChange={(e) => setNewChecklistText(e.target.value)}
                     onKeyDown={handleNewChecklistKeyDown}
-                    placeholder="Ro'yxat elementi qo'shish..."
+                    placeholder={t.addChecklistItemPlaceholder}
                     className="flex-1 text-sm bg-transparent border-none outline-none text-[#202124] dark:text-[#e8eaed] placeholder-[#5f6368] dark:placeholder-[#9aa0a6] select-text"
                     autoFocus={isChecklistMode}
                   />
@@ -455,7 +457,7 @@ export const CreateNoteBar: React.FC = () => {
                 value={content}
                 onChange={(e) => setContent(e.target.value)}
                 onKeyDown={handleTextareaKeyDown}
-                placeholder="Qayd yozish..."
+                placeholder={t.takeNotePlaceholder}
                 rows={3}
                 className="w-full text-sm sm:text-base bg-transparent border-none outline-none resize-none text-[#202124] dark:text-[#e8eaed] placeholder-[#5f6368] dark:placeholder-[#9aa0a6] leading-relaxed select-text"
               />
@@ -478,7 +480,7 @@ export const CreateNoteBar: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => setShowColorPicker(!showColorPicker)}
-                    title="Rang tanlash"
+                    title={t.chooseColorTooltip}
                     className="w-8 h-8 rounded-full hover:bg-black/5 dark:hover:bg-white/10 text-[#5f6368] dark:text-[#9aa0a6] flex items-center justify-center transition-colors cursor-pointer"
                   >
                     <Palette className="w-4 h-4" />
@@ -500,7 +502,7 @@ export const CreateNoteBar: React.FC = () => {
                 <button
                   type="button"
                   onClick={handleToggleChecklistMode}
-                  title={isChecklistMode ? 'Oddiy matn rejimi' : "Ro'yxat rejimi"}
+                  title={isChecklistMode ? t.plainTextModeTooltip : t.checklistModeTooltip}
                   className={`w-8 h-8 rounded-full hover:bg-black/5 dark:hover:bg-white/10 flex items-center justify-center transition-colors cursor-pointer ${
                     isChecklistMode ? 'text-[#202124] dark:text-white font-bold bg-black/5 dark:bg-white/10' : 'text-[#5f6368] dark:text-[#9aa0a6]'
                   }`}
@@ -513,7 +515,7 @@ export const CreateNoteBar: React.FC = () => {
                   type="button"
                   onClick={() => fileInputRef.current?.click()}
                   disabled={isUploading}
-                  title="Rasm qo'shish"
+                  title={t.addImageTooltip}
                   className="w-8 h-8 rounded-full hover:bg-black/5 dark:hover:bg-white/10 text-[#5f6368] dark:text-[#9aa0a6] flex items-center justify-center transition-colors cursor-pointer"
                 >
                   <ImageIcon className="w-4 h-4" />
@@ -526,7 +528,7 @@ export const CreateNoteBar: React.FC = () => {
                 onClick={saveAndClose}
                 className="px-6 py-2 text-sm font-medium text-[#202124] dark:text-[#e8eaed] hover:bg-black/5 dark:hover:bg-white/10 rounded transition-colors cursor-pointer"
               >
-                Yopish
+                {t.closeButton}
               </button>
             </div>
           </div>

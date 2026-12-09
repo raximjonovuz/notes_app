@@ -39,6 +39,8 @@ import androidx.compose.foundation.lazy.staggeredgrid.rememberLazyStaggeredGridS
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Alarm
+import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.DriveFileMove
 import androidx.compose.material.icons.automirrored.filled.Logout
@@ -125,6 +127,8 @@ import com.example.notes.data.local.NoteEntity
 import com.example.notes.ui.edit.blocksToPlainText
 import com.example.notes.ui.edit.parseBlocksFromContent
 import com.example.notes.ui.edit.ContentBlock
+import com.example.notes.ui.i18n.LanguageManager
+import com.example.notes.ui.i18n.appStrings
 import com.example.notes.ui.theme.noteCardColor
 import com.example.notes.ui.theme.noteCardOnColor
 import com.example.notes.ui.theme.notesHeaderBackground
@@ -138,7 +142,9 @@ enum class SearchTimeFilter(val label: String) {
     ALL("All"),
     TODAY("Today"),
     THIS_WEEK("This week"),
-    HAS_IMAGE("Has image")
+    HAS_IMAGE("Has image"),
+    STARRED("Starred"),
+    PINNED("Pinned")
 }
 
 object SearchHistoryManager {
@@ -200,6 +206,7 @@ fun NotesListScreen(
     val sort by viewModel.sort.collectAsStateWithLifecycle()
 
     val context = androidx.compose.ui.platform.LocalContext.current
+    val s = appStrings()
     var showOfflineBanner by remember { mutableStateOf(false) }
 
     val imagePickerLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
@@ -273,7 +280,7 @@ fun NotesListScreen(
             lastBackPressTime = currentTime
             android.widget.Toast.makeText(
                 context,
-                "Chiqish uchun yana bir marta bosing",
+                s.pressBackAgainToExit,
                 android.widget.Toast.LENGTH_SHORT
             ).show()
         }
@@ -302,9 +309,10 @@ fun NotesListScreen(
     }
 
     val titleText = when (filter) {
-        NotesFilter.ALL -> "All Notes"
-        NotesFilter.FAVORITES -> "Favorites"
-        NotesFilter.TRASH -> "Trash"
+        NotesFilter.ALL -> s.allNotes
+        NotesFilter.FAVORITES -> s.favorites
+        NotesFilter.REMINDERS -> "Eslatmalar"
+        NotesFilter.TRASH -> s.trash
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
@@ -366,7 +374,7 @@ fun NotesListScreen(
                             selectedIds = if (allSelected) emptySet() else notes.map { it.id }.toSet()
                         }) {
                             Text(
-                                text = if (allSelected) "Deselect" else "All",
+                                text = if (allSelected) s.deselect else s.selectAll,
                                 color = MaterialTheme.colorScheme.primary,
                                 fontWeight = FontWeight.SemiBold
                             )
@@ -378,11 +386,39 @@ fun NotesListScreen(
                     )
                 )
             } else if (isSearchActive) {
+                val voiceSearchLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+                    contract = androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()
+                ) { result ->
+                    val matches = result.data?.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS)
+                    val spoken = matches?.firstOrNull()?.trim()
+                    if (!spoken.isNullOrEmpty()) {
+                        onPerformSearch(spoken)
+                    }
+                }
                 TopAppBar(
                     title = {
                         SearchPillField(
                             query = searchQuery,
                             onQueryChange = { onPerformSearch(it) },
+                            onVoiceSearch = {
+                                runCatching {
+                                    val intent = android.content.Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                                        putExtra(
+                                            android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                                            android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
+                                        )
+                                        putExtra(
+                                            android.speech.RecognizerIntent.EXTRA_LANGUAGE,
+                                            java.util.Locale.getDefault()
+                                        )
+                                        putExtra(
+                                            android.speech.RecognizerIntent.EXTRA_PROMPT,
+                                            "Qidirish uchun gapiring..."
+                                        )
+                                    }
+                                    voiceSearchLauncher.launch(intent)
+                                }
+                            },
                             focusRequester = searchFocusRequester,
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -433,9 +469,10 @@ fun NotesListScreen(
                                     .padding(horizontal = 8.dp)
                             ) {
                                 Text(
-                                    text = if (filter == NotesFilter.TRASH) "Search in Trash"
-                                    else if (filter == NotesFilter.FAVORITES) "Search in Favorites"
-                                    else "Search your notes",
+                                    text = if (filter == NotesFilter.TRASH) s.searchInTrash
+                                    else if (filter == NotesFilter.FAVORITES) s.searchInFavorites
+                                    else if (filter == NotesFilter.REMINDERS) "Eslatmalarni qidirish"
+                                    else s.searchYourNotes,
                                     style = MaterialTheme.typography.bodyLarge,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -483,7 +520,7 @@ fun NotesListScreen(
                     },
                     text = {
                         Text(
-                            text = "Restore all",
+                            text = s.restoreAll,
                             fontWeight = FontWeight.Bold
                         )
                     },
@@ -513,7 +550,7 @@ fun NotesListScreen(
                     ) {
                         SelectionActionButton(
                             icon = Icons.AutoMirrored.Filled.DriveFileMove,
-                            label = "Move",
+                            label = s.moveAction,
                             enabled = selectedIds.isNotEmpty(),
                             onClick = {
                                 selectedIds.forEach { id ->
@@ -526,7 +563,7 @@ fun NotesListScreen(
                         )
                         SelectionActionButton(
                             icon = Icons.Filled.Star,
-                            label = "Favorite",
+                            label = s.favoriteAction,
                             enabled = selectedIds.isNotEmpty(),
                             onClick = {
                                 selectedIds.forEach { id ->
@@ -539,7 +576,7 @@ fun NotesListScreen(
                         )
                         SelectionActionButton(
                             icon = Icons.Filled.Delete,
-                            label = if (filter == NotesFilter.TRASH) "Delete" else "Trash",
+                            label = if (filter == NotesFilter.TRASH) s.delete else s.trashAction,
                             tint = MaterialTheme.colorScheme.error,
                             enabled = selectedIds.isNotEmpty(),
                             onClick = {
@@ -556,7 +593,7 @@ fun NotesListScreen(
                         )
                         SelectionActionButton(
                             icon = Icons.Filled.Share,
-                            label = "Share",
+                            label = s.share,
                             enabled = selectedIds.isNotEmpty(),
                             onClick = {
                                 val selectedNotes = notes.filter { selectedIds.contains(it.id) }
@@ -569,7 +606,7 @@ fun NotesListScreen(
                                     putExtra(android.content.Intent.EXTRA_TEXT, shareText)
                                     type = "text/plain"
                                 }
-                                context.startActivity(android.content.Intent.createChooser(sendIntent, "Share notes"))
+                                context.startActivity(android.content.Intent.createChooser(sendIntent, s.shareNotesChooser))
                                 isSelectionMode = false
                                 selectedIds = emptySet()
                             }
@@ -599,7 +636,11 @@ fun NotesListScreen(
                     SearchTimeFilter.ALL -> notes
                     SearchTimeFilter.TODAY -> notes.filter { it.updatedAt >= todayMidnight }
                     SearchTimeFilter.THIS_WEEK -> notes.filter { it.updatedAt >= weekStart }
-                    SearchTimeFilter.HAS_IMAGE -> notes.filter { it.imageUris.isNotBlank() }
+                    SearchTimeFilter.HAS_IMAGE -> notes.filter {
+                        it.imageUris.isNotBlank() || it.content.contains("\"type\":\"image\"") || it.content.contains("|||IMG:")
+                    }
+                    SearchTimeFilter.STARRED -> notes.filter { it.isFavorite }
+                    SearchTimeFilter.PINNED -> notes.filter { it.isPinned }
                 }
             }
         }
@@ -615,7 +656,8 @@ fun NotesListScreen(
                     onSelectFilter = { searchTimeFilter = it }
                 )
 
-                if (searchQuery.isBlank()) {
+                val showResults = searchQuery.isNotBlank() || searchTimeFilter != SearchTimeFilter.ALL
+                if (!showResults) {
                     SearchRecentView(
                         history = searchHistory,
                         onSelectQuery = { q -> onPerformSearch(q) },
@@ -631,7 +673,7 @@ fun NotesListScreen(
                 } else if (filteredNotes.isEmpty()) {
                     EmptyStateFor(
                         filter = filter,
-                        searchQuery = searchQuery,
+                        searchQuery = searchQuery.ifBlank { searchTimeFilter.label },
                         isTrash = false,
                         modifier = Modifier
                             .fillMaxSize()
@@ -642,51 +684,31 @@ fun NotesListScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 16.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Text(
-                            text = "${filteredNotes.size} results for \"$searchQuery\"",
+                            text = if (searchQuery.isNotBlank()) {
+                                s.searchResultsCount(filteredNotes.size, searchQuery)
+                            } else {
+                                "${filteredNotes.size} ta qayd topildi"
+                            },
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
 
-                    val (pinned, others) = remember(filteredNotes) { filteredNotes.partition { it.isPinned } }
-                    if (viewMode == ViewMode.LINEAR) {
-                        LinearNoteList(
-                            pinned = pinned,
-                            others = others,
-                            filter = filter,
-                            linearListState = linearListState,
-                            isSelectionMode = isSelectionMode,
-                            isSelected = { selectedIds.contains(it) },
-                            onClickNote = { id ->
-                                if (isSelectionMode) toggleSelection(id)
-                                else onNoteClick(id)
-                            },
-                            onLongPress = { id -> if (!isSelectionMode) longPressedNoteId = id },
-                            onToggleSelected = { id -> toggleSelection(id) },
-                            onRestoreNote = { viewModel.restoreFromTrash(it) },
-                            onPermanentDeleteNote = { viewModel.deleteNote(it) }
-                        )
-                    } else {
-                        StaggeredNotesGrid(
-                            pinned = pinned,
-                            others = others,
-                            filter = filter,
-                            staggeredGridState = staggeredGridState,
-                            isSelectionMode = isSelectionMode,
-                            isSelected = { selectedIds.contains(it) },
-                            onClickNote = { id ->
-                                if (isSelectionMode) toggleSelection(id)
-                                else onNoteClick(id)
-                            },
-                            onLongPress = { id -> if (!isSelectionMode) longPressedNoteId = id },
-                            onToggleSelected = { id -> toggleSelection(id) },
-                            onRestoreNote = { viewModel.restoreFromTrash(it) },
-                            onPermanentDeleteNote = { viewModel.deleteNote(it) }
-                        )
-                    }
+                    HighlightedSearchResultsList(
+                        results = filteredNotes,
+                        query = searchQuery,
+                        onClickNote = { id ->
+                            if (searchQuery.trim().length >= 2) {
+                                SearchHistoryManager.addQuery(context, searchQuery.trim())
+                                searchHistory = SearchHistoryManager.getHistory(context)
+                            }
+                            onNoteClick(id)
+                        }
+                    )
                 }
             }
         } else {
@@ -789,7 +811,7 @@ fun NotesListScreen(
                                     tint = MaterialTheme.colorScheme.inverseOnSurface
                                 )
                                 Text(
-                                    text = "Offline",
+                                    text = s.offline,
                                     style = MaterialTheme.typography.labelLarge
                                 )
                             }
@@ -831,10 +853,10 @@ fun NotesListScreen(
                     onAddNote = onAddNote,
                     onAddChecklistNote = onAddChecklistNote,
                     onAddDrawingNote = {
-                        android.widget.Toast.makeText(context, "Chizish funksiyasi tez orada qo'shiladi", android.widget.Toast.LENGTH_SHORT).show()
+                        android.widget.Toast.makeText(context, s.drawingComingSoon, android.widget.Toast.LENGTH_SHORT).show()
                     },
                     onAddVoiceNote = {
-                        android.widget.Toast.makeText(context, "Ovozli eslatma tez orada qo'shiladi", android.widget.Toast.LENGTH_SHORT).show()
+                        android.widget.Toast.makeText(context, s.voiceComingSoon, android.widget.Toast.LENGTH_SHORT).show()
                     },
                     onAddImageNote = {
                         imagePickerLauncher.launch("image/*")
@@ -901,7 +923,7 @@ fun NotesListScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "Google Account",
+                        text = s.googleAccountTitle,
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onSurface,
@@ -913,7 +935,7 @@ fun NotesListScreen(
                     ) {
                         Icon(
                             imageVector = Icons.Filled.Close,
-                            contentDescription = "Close",
+                            contentDescription = s.close,
                             tint = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
@@ -941,7 +963,7 @@ fun NotesListScreen(
                     }
                     Spacer(Modifier.height(12.dp))
                     Text(
-                        text = if (activeEmail.isNotBlank()) activeEmail else "No account signed in",
+                        text = if (activeEmail.isNotBlank()) activeEmail else s.noAccountSignedIn,
                         style = MaterialTheme.typography.bodyLarge,
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onSurface,
@@ -949,7 +971,7 @@ fun NotesListScreen(
                         overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                     )
                     Text(
-                        text = "Google Keep Sync Faol",
+                        text = s.cloudSyncActive,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -978,7 +1000,7 @@ fun NotesListScreen(
                         )
                         Spacer(Modifier.width(8.dp))
                         Text(
-                            text = "Chiqish (Log out)",
+                            text = s.logOut,
                             color = MaterialTheme.colorScheme.error,
                             fontWeight = FontWeight.SemiBold
                         )
@@ -999,6 +1021,7 @@ private fun SortViewBottomSheet(
     onSortChange: (NotesSort) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val s = appStrings()
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         containerColor = MaterialTheme.colorScheme.surface,
@@ -1021,13 +1044,13 @@ private fun SortViewBottomSheet(
                 .padding(bottom = 32.dp)
         ) {
             Text(
-                text = "Sort & view",
+                text = s.sortAndViewTitle,
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onSurface
             )
             Text(
-                text = "Choose how your notes are arranged",
+                text = s.sortAndViewSubtitle,
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -1036,7 +1059,7 @@ private fun SortViewBottomSheet(
 
             // VIEW SECTION
             Text(
-                text = "View",
+                text = s.viewSection,
                 style = MaterialTheme.typography.labelLarge,
                 fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -1045,7 +1068,7 @@ private fun SortViewBottomSheet(
 
             SortViewOptionRow(
                 icon = Icons.Filled.ViewAgenda,
-                label = "List view",
+                label = s.listView,
                 subtitle = null,
                 selected = viewMode == ViewMode.LINEAR,
                 onClick = {
@@ -1056,7 +1079,7 @@ private fun SortViewBottomSheet(
 
             SortViewOptionRow(
                 icon = Icons.Filled.GridView,
-                label = "Grid view",
+                label = s.gridView,
                 subtitle = null,
                 selected = viewMode == ViewMode.GRID,
                 onClick = {
@@ -1071,7 +1094,7 @@ private fun SortViewBottomSheet(
 
             // SORT BY SECTION
             Text(
-                text = "Sort by",
+                text = s.sortBySection,
                 style = MaterialTheme.typography.labelLarge,
                 fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -1080,8 +1103,8 @@ private fun SortViewBottomSheet(
 
             SortViewOptionRow(
                 icon = Icons.AutoMirrored.Filled.Sort,
-                label = "Updated",
-                subtitle = "Newest changes first",
+                label = s.sortUpdated,
+                subtitle = s.sortUpdatedSubtitle,
                 selected = sort == NotesSort.UPDATED_DESC,
                 onClick = {
                     onSortChange(NotesSort.UPDATED_DESC)
@@ -1091,8 +1114,8 @@ private fun SortViewBottomSheet(
 
             SortViewOptionRow(
                 icon = Icons.Filled.Edit,
-                label = "Created",
-                subtitle = "Newest notes first",
+                label = s.sortCreated,
+                subtitle = s.sortCreatedSubtitle,
                 selected = sort == NotesSort.CREATED_DESC,
                 onClick = {
                     onSortChange(NotesSort.CREATED_DESC)
@@ -1102,8 +1125,8 @@ private fun SortViewBottomSheet(
 
             SortViewOptionRow(
                 icon = Icons.AutoMirrored.Filled.Sort,
-                label = "Title",
-                subtitle = "Alphabetically A–Z",
+                label = s.sortTitle,
+                subtitle = s.sortTitleSubtitle,
                 selected = sort == NotesSort.TITLE_ASC,
                 onClick = {
                     onSortChange(NotesSort.TITLE_ASC)
@@ -1193,6 +1216,7 @@ private fun LinearNoteList(
     onRestoreNote: (NoteEntity) -> Unit,
     onPermanentDeleteNote: (NoteEntity) -> Unit
 ) {
+    val s = appStrings()
     val isTrash = filter == NotesFilter.TRASH
     LazyColumn(
         state = linearListState,
@@ -1209,7 +1233,7 @@ private fun LinearNoteList(
         }
         if (pinned.isNotEmpty()) {
             item(key = "section:pinned") {
-                SectionHeader("Pinned", pinned.size)
+                SectionHeader(s.pinnedSection, pinned.size)
             }
             items(items = pinned, key = { it.id }) { note ->
                 NoteCard(
@@ -1228,7 +1252,7 @@ private fun LinearNoteList(
         if (others.isNotEmpty()) {
             if (pinned.isNotEmpty()) {
                 item(key = "section:others") {
-                    SectionHeader("Others", others.size)
+                    SectionHeader(s.othersSection, others.size)
                 }
             }
             items(items = others, key = { it.id }) { note ->
@@ -1263,6 +1287,7 @@ private fun StaggeredNotesGrid(
     onRestoreNote: (NoteEntity) -> Unit,
     onPermanentDeleteNote: (NoteEntity) -> Unit
 ) {
+    val s = appStrings()
     val isTrash = filter == NotesFilter.TRASH
     LazyVerticalStaggeredGrid(
         state = staggeredGridState,
@@ -1281,7 +1306,7 @@ private fun StaggeredNotesGrid(
         }
         if (pinned.isNotEmpty()) {
             item(key = "section:pinned", span = StaggeredGridItemSpan.FullLine) {
-                SectionHeader("Pinned", pinned.size)
+                SectionHeader(s.pinnedSection, pinned.size)
             }
             items(items = pinned, key = { it.id }) { note ->
                 NoteStaggeredCard(
@@ -1300,7 +1325,7 @@ private fun StaggeredNotesGrid(
         if (others.isNotEmpty()) {
             if (pinned.isNotEmpty()) {
                 item(key = "section:others", span = StaggeredGridItemSpan.FullLine) {
-                    SectionHeader("Others", others.size)
+                    SectionHeader(s.othersSection, others.size)
                 }
             }
             items(items = others, key = { it.id }) { note ->
@@ -1383,26 +1408,32 @@ private fun EmptyStateFor(
     isTrash: Boolean,
     modifier: Modifier = Modifier
 ) {
+    val s = appStrings()
     val hasQuery = searchQuery.isNotBlank()
     val (heading, body, kind) = when {
         hasQuery -> Triple(
-            "No matches",
-            "Try a different word, or clear the search.",
+            s.emptySearchHeading,
+            s.emptySearchBody,
             EmptyIllustrationKind.SEARCH
         )
         filter == NotesFilter.FAVORITES -> Triple(
-            "No favorites yet",
-            "Long-press a note and tap the star to add it here.",
+            s.emptyFavoritesHeading,
+            s.emptyFavoritesBody,
             EmptyIllustrationKind.FAVORITE
         )
+        filter == NotesFilter.REMINDERS -> Triple(
+            "Eslatmalar yo'q",
+            "Qayd ichidan qo'ng'iroqchani bosib eslatma qo'shing",
+            EmptyIllustrationKind.NOTE
+        )
         isTrash -> Triple(
-            "Trash is empty",
-            "Deleted notes show up here so you can restore them.",
+            s.emptyTrashHeading,
+            s.emptyTrashBody,
             EmptyIllustrationKind.TRASH
         )
         else -> Triple(
-            "Capture your first note",
-            "Tap the Compose button below to start writing.",
+            s.emptyNotesHeading,
+            s.emptyNotesBody,
             EmptyIllustrationKind.NOTE
         )
     }
@@ -1670,32 +1701,34 @@ private fun DrawScope.drawRoundedCard(
 private fun SearchPillField(
     query: String,
     onQueryChange: (String) -> Unit,
+    onVoiceSearch: () -> Unit = {},
     focusRequester: FocusRequester,
     modifier: Modifier = Modifier
 ) {
     Surface(
         modifier = modifier,
-        shape = MaterialTheme.shapes.extraLarge,
+        shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.surfaceContainerHighest,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
         contentColor = MaterialTheme.colorScheme.onSurface
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+            modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             Icon(
                 imageVector = Icons.Filled.Search,
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(18.dp)
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(20.dp)
             )
             TextField(
                 value = query,
                 onValueChange = onQueryChange,
                 placeholder = {
                     Text(
-                        "Search notes...",
+                        appStrings().searchNotesPlaceholder,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         style = MaterialTheme.typography.bodyMedium
                     )
@@ -1713,7 +1746,7 @@ private fun SearchPillField(
                     unfocusedTextColor = MaterialTheme.colorScheme.onSurface
                 ),
                 textStyle = TextStyle(
-                    fontSize = 16.sp,
+                    fontSize = 15.sp,
                     fontWeight = FontWeight.Normal
                 ),
                 trailingIcon = {
@@ -1721,7 +1754,17 @@ private fun SearchPillField(
                         IconButton(onClick = { onQueryChange("") }) {
                             Icon(
                                 imageVector = Icons.Filled.Close,
-                                contentDescription = "Clear search"
+                                contentDescription = "Clear search",
+                                modifier = Modifier.size(19.dp)
+                            )
+                        }
+                    } else {
+                        IconButton(onClick = onVoiceSearch) {
+                            Icon(
+                                imageVector = Icons.Filled.Mic,
+                                contentDescription = "Ovozli qidiruv",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(19.dp)
                             )
                         }
                     }
@@ -1735,10 +1778,142 @@ private fun SearchPillField(
 }
 
 @Composable
+private fun HighlightedSearchResultsList(
+    results: List<NoteEntity>,
+    query: String,
+    onClickNote: (Long) -> Unit
+) {
+    val highlightBg = MaterialTheme.colorScheme.primaryContainer
+    val highlightFg = MaterialTheme.colorScheme.onPrimaryContainer
+    val locale = LanguageManager.currentLocale
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        items(results, key = { it.id }) { note ->
+            val cardBg = noteCardColor(note.backgroundColor)
+            val onColor = noteCardOnColor(note.backgroundColor)
+            val plainBody = remember(note.content) {
+                com.example.notes.ui.edit.parseBlocksFromContent(note.content)
+                    .filterIsInstance<com.example.notes.ui.edit.ContentBlock.TextBlock>()
+                    .joinToString(" ") { it.text }
+            }
+            val snippet = remember(plainBody, query) {
+                com.example.notes.util.buildMatchingSnippet(plainBody, query, maxChars = 140)
+            }
+            val firstImageUri = remember(note.imageUris, note.content) {
+                val fromField = note.imageUris.split("|||").firstOrNull { it.isNotBlank() }
+                fromField ?: com.example.notes.ui.edit.parseBlocksFromContent(note.content)
+                    .filterIsInstance<com.example.notes.ui.edit.ContentBlock.ImageBlock>()
+                    .firstOrNull()?.uri
+            }
+
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = cardBg,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .clickable { onClickNote(note.id) }
+            ) {
+                Row(
+                    modifier = Modifier.padding(14.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.Top
+                ) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        val titleText = note.title.ifBlank { appStrings().untitled }
+                        Text(
+                            text = com.example.notes.util.highlightSearchMatches(
+                                text = titleText,
+                                query = query,
+                                highlightBg = highlightBg,
+                                highlightTextColor = highlightFg
+                            ),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = onColor,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        if (snippet.isNotBlank()) {
+                            Text(
+                                text = com.example.notes.util.highlightSearchMatches(
+                                    text = snippet,
+                                    query = query,
+                                    highlightBg = highlightBg,
+                                    highlightTextColor = highlightFg
+                                ),
+                                style = MaterialTheme.typography.bodySmall.copy(lineHeight = 18.sp),
+                                color = onColor.copy(alpha = 0.78f),
+                                maxLines = 3,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.padding(top = 2.dp)
+                        ) {
+                            Text(
+                                text = formatDateShort(note.updatedAt, locale),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = onColor.copy(alpha = 0.6f)
+                            )
+                            if (note.isPinned) {
+                                Icon(
+                                    imageVector = Icons.Filled.PushPin,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                            }
+                            if (note.isFavorite) {
+                                Icon(
+                                    imageVector = Icons.Filled.Star,
+                                    contentDescription = null,
+                                    tint = Color(0xFFF4B400),
+                                    modifier = Modifier.size(13.dp)
+                                )
+                            }
+                            if (note.reminderAt != null) {
+                                val overdue = note.reminderAt < System.currentTimeMillis()
+                                Icon(
+                                    imageVector = Icons.Filled.Alarm,
+                                    contentDescription = null,
+                                    tint = if (overdue) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    if (firstImageUri != null) {
+                        ThumbnailImage(
+                            uriString = firstImageUri,
+                            modifier = Modifier
+                                .size(64.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun SearchChipsBar(
     selectedFilter: SearchTimeFilter,
     onSelectFilter: (SearchTimeFilter) -> Unit
 ) {
+    val s = appStrings()
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -1749,6 +1924,14 @@ private fun SearchChipsBar(
     ) {
         SearchTimeFilter.values().forEach { filter ->
             val isSelected = filter == selectedFilter
+            val chipLabel = when (filter) {
+                SearchTimeFilter.ALL -> s.filterAll
+                SearchTimeFilter.TODAY -> s.filterToday
+                SearchTimeFilter.THIS_WEEK -> s.filterThisWeek
+                SearchTimeFilter.HAS_IMAGE -> s.filterHasImage
+                SearchTimeFilter.STARRED -> "Saralangan"
+                SearchTimeFilter.PINNED -> "Qadalgan"
+            }
             Surface(
                 onClick = { onSelectFilter(filter) },
                 shape = CircleShape,
@@ -1756,10 +1939,10 @@ private fun SearchChipsBar(
                 border = if (!isSelected) BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant) else null
             ) {
                 Text(
-                    text = filter.label,
+                    text = chipLabel,
                     style = MaterialTheme.typography.labelLarge,
                     color = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 7.dp)
+                    modifier = Modifier.padding(horizontal = 15.dp, vertical = 7.dp)
                 )
             }
         }
@@ -1773,6 +1956,7 @@ private fun SearchRecentView(
     onRemoveQuery: (String) -> Unit,
     onClearAll: () -> Unit
 ) {
+    val s = appStrings()
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -1787,14 +1971,14 @@ private fun SearchRecentView(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "Recent searches",
+                    text = s.recentSearches,
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 TextButton(onClick = onClearAll) {
                     Text(
-                        text = "Clear all",
+                        text = s.clearAll,
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.primary
                     )
@@ -1840,7 +2024,7 @@ private fun SearchRecentView(
         }
 
         Text(
-            text = "Search tips",
+            text = s.searchTips,
             style = MaterialTheme.typography.titleSmall,
             fontWeight = FontWeight.SemiBold,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1854,14 +2038,14 @@ private fun SearchRecentView(
         ) {
             Column(modifier = Modifier.padding(16.dp)) {
                 Text(
-                    text = "Find anything, fast",
+                    text = s.searchTipsTitle,
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurface
                 )
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    text = "Search looks inside note titles, text, checklists and tags. Use \"tag:work\" or \"is:pinned\" to narrow results.",
+                    text = s.searchTipsBody,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -1911,7 +2095,7 @@ private fun NoteChecklistPreview(
         }
         if (items.size > maxItems) {
             Text(
-                text = "+ ${items.size - maxItems} items",
+                text = appStrings().moreItemsCount(items.size - maxItems),
                 style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
                 color = onColor.copy(alpha = 0.5f),
                 modifier = Modifier.padding(start = 18.dp, top = 2.dp)
@@ -1974,7 +2158,7 @@ private fun NoteCard(
                             .size(width = 52.dp, height = 58.dp)
                     )
                     Text(
-                        text = plainExcerpt.ifBlank { "No content" },
+                        text = plainExcerpt.ifBlank { appStrings().noContent },
                         style = MaterialTheme.typography.bodyMedium.copy(fontSize = 12.sp, lineHeight = 16.sp),
                         color = onColor.copy(alpha = 0.72f),
                         maxLines = 3,
@@ -1984,7 +2168,7 @@ private fun NoteCard(
                 }
             } else {
                 Text(
-                    text = plainExcerpt.ifBlank { "No content" },
+                    text = plainExcerpt.ifBlank { appStrings().noContent },
                     style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp, lineHeight = 18.sp),
                     color = onColor.copy(alpha = 0.72f),
                     maxLines = 4,
@@ -1997,6 +2181,7 @@ private fun NoteCard(
             NoteCardFooter(
                 updatedAt = note.updatedAt,
                 isFavorite = note.isFavorite,
+                reminderAt = note.reminderAt,
                 isSelectionMode = isSelectionMode,
                 isTrash = isTrash,
                 onRestore = onRestore,
@@ -2063,7 +2248,7 @@ private fun NoteStaggeredCard(
                 )
             } else {
                 Text(
-                    text = plainExcerpt.ifBlank { "No content" },
+                    text = plainExcerpt.ifBlank { appStrings().noContent },
                     style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp, lineHeight = 16.sp),
                     color = onColor.copy(alpha = 0.72f),
                     maxLines = 5,
@@ -2076,6 +2261,7 @@ private fun NoteStaggeredCard(
             NoteCardFooter(
                 updatedAt = note.updatedAt,
                 isFavorite = note.isFavorite,
+                reminderAt = note.reminderAt,
                 isSelectionMode = isSelectionMode,
                 isTrash = isTrash,
                 onRestore = onRestore,
@@ -2173,7 +2359,7 @@ private fun NoteCardHeader(
         verticalAlignment = Alignment.Top
     ) {
         Text(
-            text = title.ifBlank { "Untitled" },
+            text = title.ifBlank { appStrings().untitled },
             style = titleStyle,
             fontWeight = FontWeight.SemiBold,
             maxLines = maxLines,
@@ -2221,6 +2407,7 @@ private fun NoteCardHeader(
 private fun NoteCardFooter(
     updatedAt: Long,
     isFavorite: Boolean,
+    reminderAt: Long? = null,
     isSelectionMode: Boolean,
     isTrash: Boolean = false,
     onRestore: () -> Unit = {},
@@ -2235,7 +2422,7 @@ private fun NoteCardFooter(
     ) {
         if (isTrash) {
             Text(
-                text = "Deleted · 30 days left",
+                text = appStrings().deleted30DaysLeft,
                 style = MaterialTheme.typography.labelSmall,
                 color = onColor.copy(alpha = 0.65f)
             )
@@ -2264,18 +2451,39 @@ private fun NoteCardFooter(
                 }
             }
         } else {
+            val locale = LanguageManager.currentLocale
             Text(
-                text = formatDateShort(updatedAt),
+                text = formatDateShort(updatedAt, locale),
                 style = MaterialTheme.typography.labelSmall,
                 color = onColor.copy(alpha = 0.65f)
             )
-            if (isFavorite && !isSelectionMode) {
-                Icon(
-                    imageVector = Icons.Filled.Star,
-                    contentDescription = "Favorite",
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(starSize)
-                )
+            if (!isSelectionMode && (isFavorite || reminderAt != null)) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (reminderAt != null) {
+                        val isOverdue = reminderAt < System.currentTimeMillis()
+                        Icon(
+                            imageVector = Icons.Filled.Alarm,
+                            contentDescription = "Eslatma",
+                            tint = if (isOverdue) {
+                                MaterialTheme.colorScheme.error
+                            } else {
+                                MaterialTheme.colorScheme.primary
+                            },
+                            modifier = Modifier.size(starSize)
+                        )
+                    }
+                    if (isFavorite) {
+                        Icon(
+                            imageVector = Icons.Filled.Star,
+                            contentDescription = "Favorite",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(starSize)
+                        )
+                    }
+                }
             }
         }
     }
@@ -2303,7 +2511,7 @@ private fun TrashInfoBanner() {
                 modifier = Modifier.size(20.dp)
             )
             Text(
-                text = "Notes in Trash are deleted automatically after 30 days",
+                text = appStrings().trashAutoDeleteBanner,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurface
             )
@@ -2347,8 +2555,8 @@ private fun SelectionActionButton(
     }
 }
 
-private fun formatDateShort(ts: Long): String {
-    val fmt = SimpleDateFormat("MMM d", Locale.getDefault())
+private fun formatDateShort(ts: Long, locale: Locale = Locale.getDefault()): String {
+    val fmt = SimpleDateFormat("MMM d", locale)
     return fmt.format(Date(ts))
 }
 
@@ -2401,6 +2609,7 @@ private fun NoteActionsSheet(
     onDelete: () -> Unit,
     isTrashContext: Boolean
 ) {
+    val s = appStrings()
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -2408,7 +2617,7 @@ private fun NoteActionsSheet(
             .padding(top = 8.dp, bottom = 24.dp)
     ) {
         Text(
-            text = note.title.ifBlank { "Untitled" },
+            text = note.title.ifBlank { s.untitled },
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.SemiBold,
             maxLines = 1,
@@ -2419,19 +2628,19 @@ private fun NoteActionsSheet(
 
         BottomSheetAction(
             icon = if (note.isPinned) Icons.Outlined.PushPin else Icons.Filled.PushPin,
-            label = if (note.isPinned) "Unpin" else "Pin",
+            label = if (note.isPinned) s.unpinAction else s.pinAction,
             onClick = onTogglePin
         )
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         BottomSheetAction(
             icon = if (note.isFavorite) Icons.Filled.Star else Icons.Filled.StarBorder,
-            label = if (note.isFavorite) "Remove from favorites" else "Add to favorites",
+            label = if (note.isFavorite) s.removeFromFavorites else s.addToFavorites,
             onClick = onToggleFavorite
         )
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         BottomSheetAction(
             icon = Icons.Filled.Delete,
-            label = if (isTrashContext) "Delete permanently" else "Move to trash",
+            label = if (isTrashContext) s.deletePermanently else s.moveToTrash,
             tint = MaterialTheme.colorScheme.error,
             onClick = onDelete
         )
@@ -2508,12 +2717,13 @@ private fun SpeedDialFab(
                 animationSpec = androidx.compose.animation.core.tween(200)
             ) + androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(150))
         ) {
+            val s = appStrings()
             Column(
                 horizontalAlignment = Alignment.End,
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 SpeedDialMenuItem(
-                    label = "Ro'yxat",
+                    label = s.speedDialChecklist,
                     icon = Icons.Filled.CheckBox,
                     onClick = {
                         onDismiss()
@@ -2521,7 +2731,7 @@ private fun SpeedDialFab(
                     }
                 )
                 SpeedDialMenuItem(
-                    label = "Rasm",
+                    label = s.speedDialImage,
                     icon = Icons.Filled.Image,
                     onClick = {
                         onDismiss()
@@ -2529,7 +2739,7 @@ private fun SpeedDialFab(
                     }
                 )
                 SpeedDialMenuItem(
-                    label = "Chizish",
+                    label = s.speedDialDrawing,
                     icon = Icons.Filled.Brush,
                     onClick = {
                         onDismiss()
@@ -2537,7 +2747,7 @@ private fun SpeedDialFab(
                     }
                 )
                 SpeedDialMenuItem(
-                    label = "Ovozli eslatma",
+                    label = s.speedDialVoice,
                     icon = Icons.Filled.Mic,
                     onClick = {
                         onDismiss()

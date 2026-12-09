@@ -2,6 +2,7 @@ import { useState, useRef, useEffect } from 'react';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { NotesProvider, useNotes } from './context/NotesContext';
 import { ThemeProvider } from './context/ThemeContext';
+import { LanguageProvider, useLanguage } from './context/LanguageContext';
 import { Header } from './components/Header';
 import { Sidebar } from './components/Sidebar';
 import { CreateNoteBar } from './components/CreateNoteBar';
@@ -9,12 +10,17 @@ import { NoteCard } from './components/NoteCard';
 import { NoteEditModal } from './components/NoteEditModal';
 import { SettingsModal } from './components/SettingsModal';
 import { AuthEntryScreen } from './components/AuthEntryScreen';
+import { AdminDashboard } from './components/AdminDashboard';
+import { LoginModal } from './components/LoginModal';
+import { api } from './services/api';
+import { webSessionTracker } from './services/telemetry';
 import type { Note } from './types/note';
 import { StickyNote, Star, Trash2 } from 'lucide-react';
 
-function NotesDashboard() {
+function NotesDashboard({ onOpenAdmin }: { onOpenAdmin: () => void }) {
   const { openLoginModal } = useAuth();
   const { filteredNotes, pinnedNotes, otherNotes, activeFilter, viewMode, syncError } = useNotes();
+  const { t } = useLanguage();
 
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [editingNote, setEditingNote] = useState<Note | null>(null);
@@ -81,6 +87,7 @@ function NotesDashboard() {
         onToggleSidebar={() => setSidebarOpen(!sidebarOpen)}
         onOpenLogin={openLoginModal}
         onOpenSettings={() => setIsSettingsOpen(true)}
+        onOpenAdmin={onOpenAdmin}
       />
 
       <div className="flex-1 flex w-full">
@@ -103,7 +110,7 @@ function NotesDashboard() {
           {/* Trash banner (compact) */}
           {activeFilter === 'trash' && (
             <div className="w-full max-w-[600px] mb-4 py-2 px-4 rounded-lg bg-gray-100 dark:bg-[#303134] text-center text-xs text-[#5f6368] dark:text-[#9aa0a6] select-none">
-              Chiqindilar qutisidagi qaydlar qayta tiklanishi yoki butunlay o'chirilishi mumkin.
+              {t.trashBanner}
             </div>
           )}
 
@@ -123,10 +130,10 @@ function NotesDashboard() {
                 </div>
                 <p className="text-base font-normal tracking-wide text-[#5f6368] dark:text-[#9aa0a6]">
                   {activeFilter === 'favorites'
-                    ? "Sevimli qaydlar yo'q"
+                    ? t.emptyFavorites
                     : activeFilter === 'trash'
-                    ? "Chiqindilar qutisi bo'sh"
-                    : 'Bu yerda qaydlaringiz ko\'rinadi'}
+                    ? t.emptyTrash
+                    : t.emptyNotes}
                 </p>
               </div>
             ) : (
@@ -135,7 +142,7 @@ function NotesDashboard() {
                 {activeFilter === 'all' && pinnedNotes.length > 0 && (
                   <div>
                     <h4 className="text-[11px] font-medium uppercase tracking-wider text-[#5f6368] dark:text-[#9aa0a6] mb-2 px-2 select-none">
-                      QADALGAN
+                      {t.pinnedSection}
                     </h4>
                     <div className={gridClass}>
                       {pinnedNotes.map((note) => (
@@ -153,7 +160,7 @@ function NotesDashboard() {
                 <div>
                   {activeFilter === 'all' && pinnedNotes.length > 0 && (
                     <h4 className="text-[11px] font-medium uppercase tracking-wider text-[#5f6368] dark:text-[#9aa0a6] mb-2 px-2 select-none">
-                      BOSHQALAR
+                      {t.othersSection}
                     </h4>
                   )}
                   <div className={gridClass}>
@@ -187,7 +194,7 @@ function NotesDashboard() {
       {/* Double back exit toast */}
       {showExitToast && (
         <div className="fixed bottom-8 left-1/2 -translate-x-1/2 z-50 bg-[#1B4332] text-white text-xs sm:text-sm font-medium px-4 py-2.5 rounded-full shadow-2xl border border-[#74C69D]/40 animate-in fade-in slide-in-from-bottom-2 duration-150 flex items-center gap-2 pointer-events-none select-none">
-          <span>Chiqish uchun yana bir marta bosing</span>
+          <span>{t.pressBackAgainToExit}</span>
         </div>
       )}
     </div>
@@ -196,6 +203,45 @@ function NotesDashboard() {
 
 function MainRoot() {
   const { isLoading, isAuthenticated, user } = useAuth();
+  const [isAdminRoute, setIsAdminRoute] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    return window.location.pathname === '/admin' || window.location.hash === '#admin';
+  });
+
+  // Start Web session telemetry (tracks both anonymous & logged-in sessions)
+  useEffect(() => {
+    webSessionTracker.start((payload) => api.sendTelemetrySession(payload));
+  }, []);
+
+  useEffect(() => {
+    if (user) {
+      webSessionTracker.notifyAuthChanged((payload) => api.sendTelemetrySession(payload));
+    }
+  }, [user]);
+
+  useEffect(() => {
+    const syncRoute = () => {
+      setIsAdminRoute(
+        window.location.pathname === '/admin' || window.location.hash === '#admin'
+      );
+    };
+    window.addEventListener('popstate', syncRoute);
+    window.addEventListener('hashchange', syncRoute);
+    return () => {
+      window.removeEventListener('popstate', syncRoute);
+      window.removeEventListener('hashchange', syncRoute);
+    };
+  }, []);
+
+  const openAdmin = () => {
+    window.history.pushState({ page: 'admin' }, '', '/admin');
+    setIsAdminRoute(true);
+  };
+
+  const closeAdmin = () => {
+    window.history.pushState({ page: 'notes' }, '', '/');
+    setIsAdminRoute(false);
+  };
 
   if (isLoading) {
     return (
@@ -205,22 +251,33 @@ function MainRoot() {
     );
   }
 
+  if (isAdminRoute) {
+    return (
+      <>
+        <AdminDashboard onBackToApp={closeAdmin} />
+        <LoginModal />
+      </>
+    );
+  }
+
   // Strictly block entry if not logged in with Google (No guest mode)
   if (!isAuthenticated || !user) {
     return <AuthEntryScreen />;
   }
 
-  return <NotesDashboard />;
+  return <NotesDashboard onOpenAdmin={openAdmin} />;
 }
 
 export default function App() {
   return (
-    <ThemeProvider>
-      <AuthProvider>
-        <NotesProvider>
-          <MainRoot />
-        </NotesProvider>
-      </AuthProvider>
-    </ThemeProvider>
+    <LanguageProvider>
+      <ThemeProvider>
+        <AuthProvider>
+          <NotesProvider>
+            <MainRoot />
+          </NotesProvider>
+        </AuthProvider>
+      </ThemeProvider>
+    </LanguageProvider>
   );
 }

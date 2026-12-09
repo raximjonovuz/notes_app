@@ -3,6 +3,7 @@ import { getColorToken } from '../types/note';
 import type { Note, NoteColorKey } from '../types/note';
 import { useNotes } from '../context/NotesContext';
 import { useTheme } from '../context/ThemeContext';
+import { useLanguage } from '../context/LanguageContext';
 import { parseNoteContent, buildV3Content } from '../services/richText';
 import type { ChecklistItem } from '../services/richText';
 import { ColorPickerMenu } from './ColorPickerMenu';
@@ -17,6 +18,7 @@ interface NoteEditModalProps {
 export const NoteEditModal: React.FC<NoteEditModalProps> = ({ note, onClose }) => {
   const { editNote, trashNote, togglePin, toggleFavorite } = useNotes();
   const { isDark } = useTheme();
+  const { t } = useLanguage();
 
   if (!note) return null;
 
@@ -273,7 +275,7 @@ export const NoteEditModal: React.FC<NoteEditModalProps> = ({ note, onClose }) =
       const res = await api.uploadFile(file);
       setImages((prev) => [...prev, res.url]);
     } catch (err: any) {
-      alert(`Rasm yuklashda xatolik: ${err.message}`);
+      alert(t.imageUploadError(err.message));
     } finally {
       setIsUploading(false);
     }
@@ -317,7 +319,7 @@ export const NoteEditModal: React.FC<NoteEditModalProps> = ({ note, onClose }) =
             value={title}
             onChange={(e) => setTitle(e.target.value)}
             onKeyDown={handleTitleKeyDown}
-            placeholder="Sarlavha"
+            placeholder={t.titlePlaceholder}
             className="w-full font-medium text-base sm:text-lg bg-transparent border-none outline-none text-[#202124] dark:text-[#e8eaed] placeholder-[#5f6368] dark:placeholder-[#9aa0a6] select-text"
           />
 
@@ -325,7 +327,7 @@ export const NoteEditModal: React.FC<NoteEditModalProps> = ({ note, onClose }) =
             <button
               type="button"
               onClick={() => toggleFavorite(note.id)}
-              title={note.is_favorite ? 'Sevimlilardan chiqarish' : 'Sevimli qilish'}
+              title={note.is_favorite ? t.unfavoriteTooltip : t.favoriteTooltip}
               className="w-9 h-9 rounded-full hover:bg-black/5 dark:hover:bg-white/10 text-[#5f6368] dark:text-[#9aa0a6] flex items-center justify-center cursor-pointer"
             >
               <Star
@@ -336,7 +338,7 @@ export const NoteEditModal: React.FC<NoteEditModalProps> = ({ note, onClose }) =
             <button
               type="button"
               onClick={() => togglePin(note.id)}
-              title={note.isPinned ? 'Qadashni bekor qilish' : 'Tepaga qadash (Pin)'}
+              title={note.isPinned ? t.unpinTooltip : t.pinTooltip}
               className={`w-9 h-9 rounded-full hover:bg-black/5 dark:hover:bg-white/10 flex items-center justify-center cursor-pointer ${
                 note.isPinned ? 'text-[#202124] dark:text-[#e8eaed]' : 'text-[#5f6368] dark:text-[#9aa0a6]'
               }`}
@@ -416,7 +418,7 @@ export const NoteEditModal: React.FC<NoteEditModalProps> = ({ note, onClose }) =
                   value={newChecklistText}
                   onChange={(e) => setNewChecklistText(e.target.value)}
                   onKeyDown={handleNewChecklistKeyDown}
-                  placeholder="Ro'yxat elementi qo'shish..."
+                  placeholder={t.addChecklistItemPlaceholder}
                   className="flex-1 text-sm sm:text-base bg-transparent border-none outline-none text-[#202124] dark:text-[#e8eaed] placeholder-[#5f6368] dark:placeholder-[#9aa0a6] select-text"
                 />
               </form>
@@ -427,7 +429,7 @@ export const NoteEditModal: React.FC<NoteEditModalProps> = ({ note, onClose }) =
               value={content}
               onChange={(e) => setContent(e.target.value)}
               onKeyDown={handleTextareaKeyDown}
-              placeholder="Qayd yozish..."
+              placeholder={t.takeNotePlaceholder}
               rows={8}
               className="w-full text-sm sm:text-base bg-transparent border-none outline-none resize-none text-[#202124] dark:text-[#e8eaed] placeholder-[#5f6368] dark:placeholder-[#9aa0a6] leading-relaxed min-h-[160px] select-text"
             />
@@ -451,7 +453,7 @@ export const NoteEditModal: React.FC<NoteEditModalProps> = ({ note, onClose }) =
               <button
                 type="button"
                 onClick={() => setShowColorPicker(!showColorPicker)}
-                title="Rang tanlash"
+                title={t.chooseColorTooltip}
                 className="w-9 h-9 rounded-full hover:bg-black/5 dark:hover:bg-white/10 text-[#5f6368] dark:text-[#9aa0a6] flex items-center justify-center cursor-pointer"
               >
                 <Palette className="w-5 h-5" />
@@ -473,7 +475,7 @@ export const NoteEditModal: React.FC<NoteEditModalProps> = ({ note, onClose }) =
             <button
               type="button"
               onClick={handleToggleChecklistMode}
-              title={isChecklistMode ? 'Oddiy matn rejimi' : "Ro'yxat rejimi"}
+              title={isChecklistMode ? t.plainTextModeTooltip : t.checklistModeTooltip}
               className={`w-9 h-9 rounded-full hover:bg-black/5 dark:hover:bg-white/10 flex items-center justify-center cursor-pointer ${
                 isChecklistMode ? 'text-[#202124] dark:text-white font-bold bg-black/5 dark:bg-white/10' : 'text-[#5f6368] dark:text-[#9aa0a6]'
               }`}
@@ -486,7 +488,7 @@ export const NoteEditModal: React.FC<NoteEditModalProps> = ({ note, onClose }) =
               type="button"
               onClick={() => fileInputRef.current?.click()}
               disabled={isUploading}
-              title="Rasm qo'shish"
+              title={t.addImageTooltip}
               className="w-9 h-9 rounded-full hover:bg-black/5 dark:hover:bg-white/10 text-[#5f6368] dark:text-[#9aa0a6] flex items-center justify-center cursor-pointer"
             >
               <ImageIcon className="w-5 h-5" />
@@ -499,7 +501,7 @@ export const NoteEditModal: React.FC<NoteEditModalProps> = ({ note, onClose }) =
                 trashNote(note.id);
                 onClose();
               }}
-              title="Chiqindiga tashlash"
+              title={t.moveToTrashTooltip}
               className="w-9 h-9 rounded-full hover:bg-black/5 dark:hover:bg-white/10 text-[#5f6368] dark:text-[#9aa0a6] flex items-center justify-center cursor-pointer"
             >
               <Trash2 className="w-5 h-5" />
@@ -511,7 +513,7 @@ export const NoteEditModal: React.FC<NoteEditModalProps> = ({ note, onClose }) =
             onClick={handleSaveAndClose}
             className="px-6 py-2 font-medium text-sm text-[#202124] dark:text-[#e8eaed] hover:bg-black/5 dark:hover:bg-white/10 rounded transition-colors cursor-pointer"
           >
-            Yopish
+            {t.closeButton}
           </button>
         </div>
       </div>

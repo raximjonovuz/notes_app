@@ -125,4 +125,71 @@ class StyleRangeAlgorithmTest {
         assertFalse(StyleRanges.isFullyStyled(canonical, TextRange(0, 8), 10, StyleAttribute.BOLD))
         assertTrue(StyleRanges.isFullyStyled(canonical, TextRange(3, 8), 10, StyleAttribute.UNDERLINE))
     }
+
+    @Test
+    fun `backspace while bold and color are active preserves sticky anchor and active tools`() {
+        // 1. User arms Bold + Red (colorIndex = 1) at cursor 0
+        var ranges = StyleRanges.anchorAtCursor(
+            emptyList(),
+            cursor = 0,
+            pending = StyleAttributeState(bold = true, italic = false, underline = false, colorIndex = 1)
+        )
+
+        // 2. User types "salomx" character by character ("x" is a typo)
+        var text = ""
+        for (ch in "salomx") {
+            val next = text + ch
+            ranges = StyleRanges.shiftOnTextChange(ranges, text, next, newCursor = next.length)
+            text = next
+        }
+        assertEquals("salomx", text)
+        val stateBeforeBackspace = StyleRanges.attributeAt(ranges, text.length)
+        assertTrue(stateBeforeBackspace.bold)
+        assertEquals(1, stateBeforeBackspace.colorIndex)
+
+        // 3. User presses Backspace to delete "x" -> "salom"
+        ranges = StyleRanges.shiftOnTextChange(ranges, "salomx", "salom", newCursor = 5)
+        val stateAfterBackspace = StyleRanges.attributeAt(ranges, 5)
+        assertTrue("Bold must remain active after Backspace", stateAfterBackspace.bold)
+        assertEquals("Selected text color must remain active after Backspace", 1, stateAfterBackspace.colorIndex)
+
+        // 4. User continues typing "!" -> must still be Bold + Red!
+        ranges = StyleRanges.shiftOnTextChange(ranges, "salom", "salom!", newCursor = 6)
+        val attrOnNewChar = StyleRanges.attributeAt(ranges, 5)
+        assertTrue("Newly typed character after Backspace must be bold", attrOnNewChar.bold)
+        assertEquals("Newly typed character after Backspace must keep color", 1, attrOnNewChar.colorIndex)
+    }
+
+    @Test
+    fun `backspace deleting all typed characters back to empty string keeps active tools armed`() {
+        var ranges = StyleRanges.anchorAtCursor(
+            emptyList(),
+            cursor = 0,
+            pending = StyleAttributeState(bold = true, italic = true, underline = false, colorIndex = 3)
+        )
+        ranges = StyleRanges.shiftOnTextChange(ranges, "", "a", newCursor = 1)
+        ranges = StyleRanges.shiftOnTextChange(ranges, "a", "", newCursor = 0)
+
+        val stateAtZero = StyleRanges.attributeAt(ranges, 0)
+        assertTrue("Bold must stay active even after deleting back to empty text", stateAtZero.bold)
+        assertTrue("Italic must stay active even after deleting back to empty text", stateAtZero.italic)
+        assertEquals("Color must stay active even after deleting back to empty text", 3, stateAtZero.colorIndex)
+    }
+
+    @Test
+    fun `ime composition replacement preserves bold and color and keeps anchor armed`() {
+        var ranges = StyleRanges.anchorAtCursor(
+            emptyList(),
+            cursor = 0,
+            pending = StyleAttributeState(bold = true, italic = false, underline = false, colorIndex = 2)
+        )
+        ranges = StyleRanges.shiftOnTextChange(ranges, "", "sh", newCursor = 2)
+        // IME replaces "sh" with "o'" or autocorrects word
+        ranges = StyleRanges.shiftOnTextChange(ranges, "sh", "o'", newCursor = 2)
+
+        assertTrue(StyleRanges.attributeAt(ranges, 0).bold)
+        assertEquals(2, StyleRanges.attributeAt(ranges, 0).colorIndex)
+        assertTrue(StyleRanges.attributeAt(ranges, 2).bold)
+        assertEquals(2, StyleRanges.attributeAt(ranges, 2).colorIndex)
+    }
 }

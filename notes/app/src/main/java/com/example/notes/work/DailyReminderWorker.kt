@@ -43,7 +43,7 @@ class DailyReminderWorker(
         }
 
         try {
-            sendNotification(appContext)
+            sendNotificationNow(appContext)
             Logger.d(TAG, "Daily reminder notification sent successfully.")
         } catch (e: Exception) {
             Logger.e(TAG, "Failed to send daily reminder notification: ${e.message}")
@@ -52,109 +52,118 @@ class DailyReminderWorker(
         return Result.success()
     }
 
-    private fun sendNotification(context: Context) {
-        createNotificationChannel(context)
-
-        // Alternating reminder messages so it stays fresh and engaging
-        val dayIndex = (System.currentTimeMillis() / (1000 * 60 * 60 * 24)).toInt()
-        val messages = listOf(
-            Pair(
-                "Smart Notes 📝",
-                "Bugun biror eslatma yozdingizmi? Ilovaga kirib sinab ko'ring va yangi fikrlaringizni saqlang!"
-            ),
-            Pair(
-                "Kechki qaydlar ✍️",
-                "Bugungi muhim ishlaringiz va ertangi rejalaringizni Smart Notes'da belgilab qo'ying."
-            ),
-            Pair(
-                "Fikrlaringizni saqlang 💡",
-                "Kun davomidagi ajoyib g'oyalaringiz yodingizdan ko'tarilmasin — hoziroq qayd eting!"
-            )
-        )
-        val selected = messages[Math.abs(dayIndex) % messages.size]
-
-        val intent = Intent(context, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-        }
-
-        val pendingIntent = PendingIntent.getActivity(
-            context,
-            NOTIFICATION_ID,
-            intent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-
-        val notification = NotificationCompat.Builder(context, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_launcher_foreground)
-            .setContentTitle(selected.first)
-            .setContentText(selected.second)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(selected.second))
-            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
-            .setContentIntent(pendingIntent)
-            .setAutoCancel(true)
-            .build()
-
-        val notificationManager = NotificationManagerCompat.from(context)
-        if (notificationManager.areNotificationsEnabled()) {
-            try {
-                notificationManager.notify(NOTIFICATION_ID, notification)
-            } catch (e: SecurityException) {
-                Logger.w(TAG, "Missing notification permission: ${e.message}")
-            }
-        }
-    }
-
-    private fun createNotificationChannel(context: Context) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val name = "Kunlik eslatmalar"
-            val descriptionText = "Testerlar va foydalanuvchilar uchun kunlik faollik eslatmalari"
-            val importance = NotificationManager.IMPORTANCE_DEFAULT
-            val channel = NotificationChannel(CHANNEL_ID, name, importance).apply {
-                description = descriptionText
-            }
-            val notificationManager =
-                context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            notificationManager.createNotificationChannel(channel)
-        }
-    }
-
     companion object {
         private const val TAG = "DailyReminderWorker"
         const val WORK_NAME = "daily_tester_reminder_work"
         const val CHANNEL_ID = "notes_daily_reminder_channel"
         const val NOTIFICATION_ID = 2001
+        private const val ALARM_REQUEST_CODE = 20010
+        private const val TASHKENT_TZ_ID = "Asia/Tashkent"
+
+        fun sendNotificationNow(context: Context) {
+            createNotificationChannel(context)
+
+            val s = com.example.notes.ui.i18n.LanguageManager.currentStrings(context)
+            val dayIndex = (System.currentTimeMillis() / (1000 * 60 * 60 * 24)).toInt()
+            val messages = s.reminderMessages
+            val selected = messages[Math.abs(dayIndex) % messages.size]
+
+            val intent = Intent(context, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            }
+
+            val pendingIntent = PendingIntent.getActivity(
+                context,
+                NOTIFICATION_ID,
+                intent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+
+            val notification = NotificationCompat.Builder(context, CHANNEL_ID)
+                .setSmallIcon(R.drawable.ic_launcher_foreground)
+                .setContentTitle(selected.first)
+                .setContentText(selected.second)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(selected.second))
+                .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+                .setContentIntent(pendingIntent)
+                .setAutoCancel(true)
+                .build()
+
+            val notificationManager = NotificationManagerCompat.from(context)
+            if (notificationManager.areNotificationsEnabled()) {
+                try {
+                    notificationManager.notify(NOTIFICATION_ID, notification)
+                } catch (e: SecurityException) {
+                    Logger.w(TAG, "Missing notification permission: ${e.message}")
+                }
+            }
+        }
+
+        private fun createNotificationChannel(context: Context) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val s = com.example.notes.ui.i18n.LanguageManager.currentStrings(context)
+                val name = s.reminderChannelName
+                val descriptionText = s.reminderChannelDescription
+                val importance = NotificationManager.IMPORTANCE_DEFAULT
+                val channel = NotificationChannel(CHANNEL_ID, name, importance).apply {
+                    description = descriptionText
+                }
+                val notificationManager =
+                    context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                notificationManager.createNotificationChannel(channel)
+            }
+        }
 
         /**
-         * Schedules the daily reminder to fire at 20:00 (8:00 PM) every day.
+         * Schedules the daily reminder at exact 20:00 Asia/Tashkent time using AlarmManager
+         * (cancelling the old inexact WorkManager periodic job that drifted under Doze).
          */
         fun schedule(context: Context) {
+            // Cancel legacy WorkManager periodic job so it never fires at random times.
+            WorkManager.getInstance(context).cancelUniqueWork(WORK_NAME)
+
             if (!ReminderConfig.isReminderEnabled) return
 
-            val now = Calendar.getInstance()
-            val target = Calendar.getInstance().apply {
+            val tashkentTz = java.util.TimeZone.getTimeZone(TASHKENT_TZ_ID)
+            val now = Calendar.getInstance(tashkentTz)
+            val target = Calendar.getInstance(tashkentTz).apply {
                 set(Calendar.HOUR_OF_DAY, 20)
                 set(Calendar.MINUTE, 0)
                 set(Calendar.SECOND, 0)
                 set(Calendar.MILLISECOND, 0)
-                if (before(now)) {
+                if (!after(now)) {
                     add(Calendar.DAY_OF_YEAR, 1)
                 }
             }
 
-            val initialDelay = target.timeInMillis - now.timeInMillis
-
-            val workRequest = PeriodicWorkRequestBuilder<DailyReminderWorker>(
-                24, TimeUnit.HOURS
+            val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as android.app.AlarmManager
+            val intent = Intent(context, com.example.notes.alarm.DailyReminderReceiver::class.java)
+            val pendingIntent = PendingIntent.getBroadcast(
+                context,
+                ALARM_REQUEST_CODE,
+                intent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
-                .setInitialDelay(initialDelay, TimeUnit.MILLISECONDS)
-                .build()
 
-            WorkManager.getInstance(context).enqueueUniquePeriodicWork(
-                WORK_NAME,
-                ExistingPeriodicWorkPolicy.UPDATE,
-                workRequest
-            )
-            Logger.d(TAG, "Scheduled daily reminder for 20:00 with initial delay: ${initialDelay / 1000}s")
+            val canExact = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                alarmManager.canScheduleExactAlarms()
+            } else {
+                true
+            }
+            if (canExact) {
+                alarmManager.setExactAndAllowWhileIdle(
+                    android.app.AlarmManager.RTC_WAKEUP,
+                    target.timeInMillis,
+                    pendingIntent
+                )
+            } else {
+                alarmManager.setAndAllowWhileIdle(
+                    android.app.AlarmManager.RTC_WAKEUP,
+                    target.timeInMillis,
+                    pendingIntent
+                )
+            }
+            Logger.d(TAG, "Scheduled exact daily reminder for 20:00 Asia/Tashkent (triggerAt=${target.timeInMillis})")
         }
     }
 }

@@ -4,33 +4,26 @@ object RichDocumentAdapter {
 
     /**
      * Map legacy integer color index (1..5) to stable color key, or null for default.
+     * Matches StyleRanges.colorFor: 1=red, 2=green, 3=blue, 4=purple, 5=orange.
      */
     fun colorIndexToKey(colorIndex: Int): String? = when (colorIndex) {
-        1 -> "yellow"
-        2 -> "blue"
-        3 -> "pink"
-        4 -> "green"
+        1 -> "red"
+        2 -> "green"
+        3 -> "blue"
+        4 -> "purple"
         5 -> "orange"
-        6 -> "purple"
-        7 -> "red"
-        8 -> "teal"
-        9 -> "gray"
         else -> null
     }
 
     /**
-     * Map stable color key back to legacy integer index (1..5 / 1..9), or 0 for default.
+     * Map stable color key back to legacy integer index (1..5), or 0 for default.
      */
     fun colorKeyToIndex(colorKey: String?): Int = when (colorKey?.lowercase()) {
-        "yellow" -> 1
-        "blue" -> 2
-        "pink" -> 3
-        "green" -> 4
-        "orange" -> 5
-        "purple" -> 6
-        "red" -> 7
-        "teal" -> 8
-        "gray" -> 9
+        "red", "pink" -> 1
+        "green", "teal" -> 2
+        "blue" -> 3
+        "purple" -> 4
+        "orange", "yellow" -> 5
         else -> 0
     }
 
@@ -222,7 +215,8 @@ object RichDocumentAdapter {
                             italic = r.italic,
                             underline = r.underline,
                             strikethrough = r.strikethrough,
-                            colorKey = colorIndexToKey(r.colorIndex)
+                            colorKey = colorIndexToKey(r.colorIndex),
+                            fontSizeSp = r.fontSizeSp
                         )
                     }
 
@@ -329,7 +323,8 @@ object RichDocumentAdapter {
                             italic = s.italic,
                             underline = s.underline,
                             strikethrough = s.strikethrough,
-                            colorIndex = colorKeyToIndex(s.colorKey)
+                            colorIndex = colorKeyToIndex(s.colorKey),
+                            fontSizeSp = s.fontSizeSp
                         )
                     }
 

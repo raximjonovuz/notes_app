@@ -57,6 +57,7 @@ class NotesApplication : Application() {
         // the user's choice. Without this the theme would always start
         // as light, even if the user toggled dark on a previous run.
         com.example.notes.ui.theme.ThemeManager.loadPersisted(this)
+        com.example.notes.ui.i18n.LanguageManager.loadPersisted(this)
 
         // Restore the bearer token if the user is already logged in so the
         // first sync attempt after a cold start is authenticated without
@@ -132,6 +133,7 @@ class NotesApplication : Application() {
      * 6 h periodic worker (or a network flap).
      */
     fun onLoginSucceeded() {
+        com.example.notes.util.TelemetryManager.onAuthChanged(this, applicationScope)
         syncTrigger.requestSync(
             com.example.notes.util.SyncTrigger.TriggerReason.LoginSuccess
         )

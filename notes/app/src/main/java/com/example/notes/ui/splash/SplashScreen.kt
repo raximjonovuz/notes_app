@@ -39,6 +39,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.notes.R
+import com.example.notes.ui.i18n.appStrings
 import com.example.notes.ui.theme.Forest700
 import com.example.notes.ui.theme.Forest800
 import com.example.notes.ui.theme.Forest900
@@ -186,7 +187,7 @@ fun SplashScreen(
             Spacer(Modifier.height(6.dp))
 
             Text(
-                text = "Capture your thoughts effortlessly",
+                text = appStrings().splashTagline,
                 style = MaterialTheme.typography.bodyMedium.copy(
                     fontSize = 15.sp,
                     letterSpacing = 0.2.sp

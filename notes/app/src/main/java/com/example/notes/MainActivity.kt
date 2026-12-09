@@ -33,6 +33,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.NoteAlt
+import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.Delete
@@ -76,6 +77,8 @@ import com.example.notes.ui.edit.NoteEditViewModel
 import com.example.notes.ui.notes.NotesFilter
 import com.example.notes.ui.notes.NotesListScreen
 import com.example.notes.ui.notes.NotesListViewModel
+import com.example.notes.ui.i18n.LanguageManager
+import com.example.notes.ui.i18n.appStrings
 import com.example.notes.ui.settings.SettingsScreen
 import com.example.notes.ui.splash.SplashScreen
 import com.example.notes.ui.theme.NotesTheme
@@ -90,6 +93,7 @@ private object Routes {
     const val SPLASH = "splash"
     const val NOTES_LIST = "notes_list"
     const val FAVORITES = "favorites"
+    const val REMINDERS = "reminders"
     const val TRASH = "trash"
     const val NOTE_EDIT = "note_edit/{noteId}?checklist={checklist}&imageUri={imageUri}"
     const val SETTINGS = "settings"
@@ -116,7 +120,7 @@ class MainActivity : ComponentActivity() {
         if (state.installStatus() == InstallStatus.DOWNLOADED) {
             Toast.makeText(
                 this,
-                "Yangilanish yuklab olindi! Ilova yangilanmoqda...",
+                LanguageManager.currentStrings(this).updateDownloadedToast,
                 Toast.LENGTH_LONG
             ).show()
             appUpdateManager?.completeUpdate()
@@ -125,7 +129,22 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+        val systemDark = (resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
+            android.content.res.Configuration.UI_MODE_NIGHT_YES
+        val initialDark = when (com.example.notes.ui.theme.ThemeManager.themeMode) {
+            com.example.notes.ui.theme.ThemeMode.LIGHT -> false
+            com.example.notes.ui.theme.ThemeMode.DARK -> true
+            com.example.notes.ui.theme.ThemeMode.SYSTEM -> systemDark
+        }
+        val barStyle = if (initialDark) {
+            androidx.activity.SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+        } else {
+            androidx.activity.SystemBarStyle.light(
+                android.graphics.Color.TRANSPARENT,
+                android.graphics.Color.TRANSPARENT
+            )
+        }
+        enableEdgeToEdge(statusBarStyle = barStyle, navigationBarStyle = barStyle)
 
         checkForAppUpdate()
         requestNotificationPermission()
@@ -172,6 +191,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        val app = applicationContext as NotesApplication
+        com.example.notes.util.TelemetryManager.onForeground(this, app.applicationScope)
         try {
             appUpdateManager?.appUpdateInfo?.addOnSuccessListener { appUpdateInfo ->
                 if (appUpdateInfo.installStatus() == InstallStatus.DOWNLOADED) {
@@ -180,6 +201,12 @@ class MainActivity : ComponentActivity() {
             }
         } catch (_: Exception) {
         }
+    }
+
+    override fun onPause() {
+        super.onPause()
+        val app = applicationContext as NotesApplication
+        com.example.notes.util.TelemetryManager.onBackground(this, app.applicationScope)
     }
 
     override fun onDestroy() {
@@ -219,6 +246,7 @@ private fun AppScreen(repository: NoteRepository, application: NotesApplication)
         notesListViewModel.setFilter(
             when (currentRoute) {
                 Routes.FAVORITES -> NotesFilter.FAVORITES
+                Routes.REMINDERS -> NotesFilter.REMINDERS
                 Routes.TRASH -> NotesFilter.TRASH
                 else -> NotesFilter.ALL
             }
@@ -227,7 +255,7 @@ private fun AppScreen(repository: NoteRepository, application: NotesApplication)
 
     // Only show the navigation drawer on the notes-list routes (NOTES_LIST,
     // FAVORITES, TRASH). On other screens the drawer is not rendered at all.
-    val drawerRoutes = setOf(Routes.NOTES_LIST, Routes.FAVORITES, Routes.TRASH)
+    val drawerRoutes = setOf(Routes.NOTES_LIST, Routes.FAVORITES, Routes.REMINDERS, Routes.TRASH)
     val showNavigationDrawer = currentRoute in drawerRoutes
 
     // Make sure the drawer is closed any time the user navigates away from
@@ -248,8 +276,10 @@ private fun AppScreen(repository: NoteRepository, application: NotesApplication)
 
     val allNotesCount by repository.noteCount.collectAsStateWithLifecycle(initialValue = 0)
     val favoriteCount by repository.favoriteCount.collectAsStateWithLifecycle(initialValue = 0)
+    val reminderCount by repository.reminderCount.collectAsStateWithLifecycle(initialValue = 0)
     val trashedCount by repository.trashedCount.collectAsStateWithLifecycle(initialValue = 0)
     var showLogoutConfirmDialog by remember { mutableStateOf(false) }
+    val s = appStrings()
 
     if (showNavigationDrawer) {
         ModalNavigationDrawer(
@@ -263,7 +293,7 @@ private fun AppScreen(repository: NoteRepository, application: NotesApplication)
                     drawerContainerColor = MaterialTheme.colorScheme.surface
                 ) {
                     Text(
-                        text = "Notes",
+                        text = s.appName,
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
                         modifier = Modifier.padding(horizontal = 24.dp, vertical = 20.dp)
@@ -277,7 +307,7 @@ private fun AppScreen(repository: NoteRepository, application: NotesApplication)
 
                     NavigationDrawerItem(
                         icon = { Icon(Icons.Filled.NoteAlt, contentDescription = null) },
-                        label = { Text("All Notes", style = MaterialTheme.typography.bodyMedium, fontWeight = androidx.compose.ui.text.font.FontWeight.Medium) },
+                        label = { Text(s.allNotes, style = MaterialTheme.typography.bodyMedium, fontWeight = androidx.compose.ui.text.font.FontWeight.Medium) },
                         badge = {
                             DrawerBadge(count = allNotesCount, isSelected = currentRoute == Routes.NOTES_LIST)
                         },
@@ -297,7 +327,7 @@ private fun AppScreen(repository: NoteRepository, application: NotesApplication)
 
                     NavigationDrawerItem(
                         icon = { Icon(Icons.Filled.Star, contentDescription = null) },
-                        label = { Text("Favorites", style = MaterialTheme.typography.bodyMedium, fontWeight = androidx.compose.ui.text.font.FontWeight.Medium) },
+                        label = { Text(s.favorites, style = MaterialTheme.typography.bodyMedium, fontWeight = androidx.compose.ui.text.font.FontWeight.Medium) },
                         badge = {
                             if (favoriteCount > 0) {
                                 DrawerBadge(count = favoriteCount, isSelected = currentRoute == Routes.FAVORITES)
@@ -320,8 +350,32 @@ private fun AppScreen(repository: NoteRepository, application: NotesApplication)
                     )
 
                     NavigationDrawerItem(
+                        icon = { Icon(Icons.Filled.NotificationsActive, contentDescription = null) },
+                        label = { Text("Eslatmalar", style = MaterialTheme.typography.bodyMedium, fontWeight = androidx.compose.ui.text.font.FontWeight.Medium) },
+                        badge = {
+                            if (reminderCount > 0) {
+                                DrawerBadge(count = reminderCount, isSelected = currentRoute == Routes.REMINDERS)
+                            }
+                        },
+                        selected = currentRoute == Routes.REMINDERS,
+                        shape = RoundedCornerShape(24.dp),
+                        colors = navItemColors,
+                        onClick = {
+                            scope.launch { drawerState.close() }
+                            if (currentRoute != Routes.REMINDERS) {
+                                navController.navigate(Routes.REMINDERS) {
+                                    popUpTo(Routes.NOTES_LIST) { saveState = true }
+                                    launchSingleTop = true
+                                    restoreState = true
+                                }
+                            }
+                        },
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp)
+                    )
+
+                    NavigationDrawerItem(
                         icon = { Icon(Icons.Outlined.Delete, contentDescription = null) },
-                        label = { Text("Trash", style = MaterialTheme.typography.bodyMedium, fontWeight = androidx.compose.ui.text.font.FontWeight.Medium) },
+                        label = { Text(s.trash, style = MaterialTheme.typography.bodyMedium, fontWeight = androidx.compose.ui.text.font.FontWeight.Medium) },
                         badge = {
                             if (trashedCount > 0) {
                                 DrawerBadge(count = trashedCount, isSelected = currentRoute == Routes.TRASH)
@@ -352,7 +406,7 @@ private fun AppScreen(repository: NoteRepository, application: NotesApplication)
 
                     NavigationDrawerItem(
                         icon = { Icon(Icons.Filled.Settings, contentDescription = null) },
-                        label = { Text("Settings", style = MaterialTheme.typography.bodyMedium, fontWeight = androidx.compose.ui.text.font.FontWeight.Medium) },
+                        label = { Text(s.settings, style = MaterialTheme.typography.bodyMedium, fontWeight = androidx.compose.ui.text.font.FontWeight.Medium) },
                         selected = currentRoute == Routes.SETTINGS,
                         shape = RoundedCornerShape(24.dp),
                         colors = navItemColors,
@@ -367,7 +421,7 @@ private fun AppScreen(repository: NoteRepository, application: NotesApplication)
 
                     NavigationDrawerItem(
                         icon = { Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
-                        label = { Text("Log out", style = MaterialTheme.typography.bodyMedium, fontWeight = androidx.compose.ui.text.font.FontWeight.Medium, color = MaterialTheme.colorScheme.error) },
+                        label = { Text(s.logOut, style = MaterialTheme.typography.bodyMedium, fontWeight = androidx.compose.ui.text.font.FontWeight.Medium, color = MaterialTheme.colorScheme.error) },
                         selected = false,
                         shape = RoundedCornerShape(24.dp),
                         colors = navItemColors,
@@ -396,8 +450,13 @@ private fun AppScreen(repository: NoteRepository, application: NotesApplication)
             val activeEmail = com.example.notes.data.local.AuthStore.getActive(context)?.email ?: ""
             AlertDialog(
                 onDismissRequest = { showLogoutConfirmDialog = false },
-                title = { Text("Log out?") },
-                text = { Text(if (activeEmail.isNotBlank()) "You will be signed out of $activeEmail." else "Are you sure you want to log out?") },
+                title = { Text(s.logOutConfirmTitle) },
+                text = {
+                    Text(
+                        if (activeEmail.isNotBlank()) s.logOutConfirmWithEmail(activeEmail)
+                        else s.logOutConfirmGeneric
+                    )
+                },
                 confirmButton = {
                     TextButton(
                         onClick = {
@@ -411,12 +470,12 @@ private fun AppScreen(repository: NoteRepository, application: NotesApplication)
                             }
                         }
                     ) {
-                        Text("Log out", color = MaterialTheme.colorScheme.error)
+                        Text(s.logOut, color = MaterialTheme.colorScheme.error)
                     }
                 },
                 dismissButton = {
                     TextButton(onClick = { showLogoutConfirmDialog = false }) {
-                        Text("Cancel")
+                        Text(s.cancel)
                     }
                 }
             )
@@ -497,6 +556,18 @@ private fun AppNavHost(
                     navController.navigate(destination) {
                         popUpTo(Routes.SPLASH) { inclusive = true }
                     }
+                    if (hasActiveSession) {
+                        val notifNoteId = (navController.context as? android.app.Activity)
+                            ?.intent
+                            ?.getLongExtra(com.example.notes.alarm.NoteAlarmScheduler.EXTRA_NOTE_ID, -1L)
+                            ?: -1L
+                        if (notifNoteId > 0L) {
+                            (navController.context as? android.app.Activity)
+                                ?.intent
+                                ?.removeExtra(com.example.notes.alarm.NoteAlarmScheduler.EXTRA_NOTE_ID)
+                            navController.navigate(Routes.noteEdit(notifNoteId))
+                        }
+                    }
                 }
             )
         }
@@ -546,6 +617,35 @@ private fun AppNavHost(
             NotesListScreen(
                 viewModel = notesListViewModel,
                 filter = NotesFilter.FAVORITES,
+                isDrawerOpen = isDrawerOpen,
+                onAddNote = {
+                    navController.navigate(Routes.noteEdit(null))
+                },
+                onAddChecklistNote = {
+                    navController.navigate(Routes.noteEdit(null, isChecklist = true))
+                },
+                onAddNoteWithImage = { uri ->
+                    navController.navigate(Routes.noteEdit(null, imageUri = uri))
+                },
+                onNoteClick = { noteId ->
+                    navController.navigate(Routes.noteEdit(noteId))
+                },
+                onMenuClick = {
+                    scope.launch {
+                        when {
+                            drawerState.isClosed -> drawerState.open()
+                            else -> drawerState.close()
+                        }
+                    }
+                },
+                onLogout = handleLogout
+            )
+        }
+
+        composable(Routes.REMINDERS) {
+            NotesListScreen(
+                viewModel = notesListViewModel,
+                filter = NotesFilter.REMINDERS,
                 isDrawerOpen = isDrawerOpen,
                 onAddNote = {
                     navController.navigate(Routes.noteEdit(null))

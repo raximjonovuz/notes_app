@@ -88,6 +88,14 @@ class NoteRepository(
     fun searchTrashedNotes(query: String): Flow<List<NoteEntity>> =
         userIdFlow.flatMapLatest { noteDao.searchTrashedNotes(query, it) }
 
+    val reminderNotes: Flow<List<NoteEntity>> =
+        userIdFlow.flatMapLatest { noteDao.getReminderNotes(it) }
+    val reminderCount: Flow<Int> =
+        userIdFlow.flatMapLatest { noteDao.getReminderCount(it) }
+
+    fun searchReminderNotes(query: String): Flow<List<NoteEntity>> =
+        userIdFlow.flatMapLatest { noteDao.searchReminderNotes(query, it) }
+
     suspend fun getNoteById(id: Long): NoteEntity? =
         noteDao.getNoteById(id)
 

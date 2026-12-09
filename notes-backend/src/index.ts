@@ -3,6 +3,7 @@ import { corsHeaders, errorResponse, getUserId } from './utils';
 import { googleAuthRoute, loginRoute, logoutRoute, meRoute, registerRoute } from './routes/auth';
 import { deleteNote, getNote, listNotes, upsertNote, runRetention } from './routes/notes';
 import { deleteFile, handleUpload, serveFile } from './routes/upload';
+import { adminDashboardRoute, recordSessionRoute, runTelemetryRetention } from './routes/telemetry';
 
 export default {
     async fetch(
@@ -41,8 +42,24 @@ export default {
                 return googleAuthRoute(request, env);
             }
 
+            // Telemetry route (accepts both anonymous and authenticated device sessions)
+            if (path === '/telemetry/session' && method === 'POST') {
+                return recordSessionRoute(request, env);
+            }
+
+            // Admin dashboard API (authenticates via X-Admin-Key or Admin Bearer JWT)
+            if (path === '/admin/dashboard' && method === 'GET') {
+                return adminDashboardRoute(request, env);
+            }
+
             // If not an API request, let Cloudflare Workers Static Assets serve it (Web App SPA)
-            const isApiRequest = path.startsWith('/notes') || path.startsWith('/auth') || path.startsWith('/upload') || path.startsWith('/files');
+            const isApiRequest =
+                path.startsWith('/notes') ||
+                path.startsWith('/auth') ||
+                path.startsWith('/upload') ||
+                path.startsWith('/files') ||
+                path.startsWith('/telemetry') ||
+                path === '/admin/dashboard';
             if (!isApiRequest && env.ASSETS) {
                 return env.ASSETS.fetch(request);
             }
@@ -121,6 +138,7 @@ export default {
     ): Promise<void> {
         ctx.waitUntil((async () => {
             await runRetention(env);
+            await runTelemetryRetention(env);
             // disabled: images.note_id is never populated; re-enable after binding
         })());
     },

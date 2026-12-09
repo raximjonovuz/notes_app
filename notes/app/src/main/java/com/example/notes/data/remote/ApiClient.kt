@@ -204,6 +204,37 @@ object ApiClient {
         return execute("/auth/google", method = "POST", body = body, AuthResponse.serializer())
     }
 
+    /**
+     * V5.4 — Google Play Data Safety compliant telemetry session ping.
+     * Uses an app-scoped random UUID (`install_id` stored in SharedPreferences,
+     * reset on uninstall — never IMEI/MAC/hardware serial). Automatically
+     * attaches the active Bearer token if the user is signed in, or sends
+     * anonymously if not signed in.
+     */
+    suspend fun sendTelemetrySession(
+        installId: String,
+        sessionId: String,
+        deviceModel: String,
+        osVersion: String,
+        appVersion: String,
+        locale: String,
+        startedAt: Long,
+        durationSec: Long
+    ): Result<Unit> {
+        val body = jsonObjectBody {
+            put("install_id", installId)
+            put("session_id", sessionId)
+            put("platform", "android")
+            put("device_model", deviceModel)
+            put("os_version", osVersion)
+            put("app_version", appVersion)
+            put("locale", locale)
+            put("started_at", startedAt)
+            put("duration_sec", durationSec)
+        }
+        return executePostUnit("/telemetry/session", body = body)
+    }
+
     // ---------------------------------------------------------------
     // Public API — notes
     // ---------------------------------------------------------------
@@ -665,9 +696,15 @@ object ApiClient {
     private suspend fun executeUnit(
         path: String,
         method: String
+    ): Result<Unit> = executePostUnit(path, body = null, method = method)
+
+    private suspend fun executePostUnit(
+        path: String,
+        body: String?,
+        method: String = "POST"
     ): Result<Unit> = withContext(Dispatchers.IO) {
         val request = try {
-            buildRequest(path, method, null)
+            buildRequest(path, method, body)
         } catch (t: Throwable) {
             Logger.w(TAG, "buildRequest $method $path failed", t)
             return@withContext Result.failure<Unit>(t)

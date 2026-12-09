@@ -1,6 +1,7 @@
 package com.example.notes.ui.theme
 
 import android.app.Activity
+import androidx.activity.enableEdgeToEdge
 import android.content.Context
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
@@ -259,24 +260,52 @@ fun NotesTheme(
 
     val view = LocalView.current
     if (!view.isInEditMode) {
-        SideEffect {
-            val window = (view.context as Activity).window
-            val insets = WindowCompat.getInsetsController(window, view)
-            insets.isAppearanceLightStatusBars = !isDark
-            insets.isAppearanceLightNavigationBars = !isDark
-            // Edge-to-edge: transparent bars + scheme-driven body
-            // means the app's `surface` color bleeds into them.
-            window.statusBarColor = Color.Transparent.toArgb()
-            window.navigationBarColor = Color.Transparent.toArgb()
+        androidx.compose.runtime.LaunchedEffect(isDark) {
+            var ctx: Context? = view.context
+            var activity: Activity? = null
+            while (ctx != null) {
+                if (ctx is Activity) {
+                    activity = ctx
+                    break
+                }
+                ctx = (ctx as? android.content.ContextWrapper)?.baseContext
+            }
+            val act = activity ?: return@LaunchedEffect
+            val barStyle = if (isDark) {
+                androidx.activity.SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+            } else {
+                androidx.activity.SystemBarStyle.light(
+                    android.graphics.Color.TRANSPARENT,
+                    android.graphics.Color.TRANSPARENT
+                )
+            }
+            (act as? androidx.activity.ComponentActivity)?.enableEdgeToEdge(
+                statusBarStyle = barStyle,
+                navigationBarStyle = barStyle
+            )
+            view.post {
+                val window = act.window
+                val insets = WindowCompat.getInsetsController(window, window.decorView)
+                insets.isAppearanceLightStatusBars = !isDark
+                insets.isAppearanceLightNavigationBars = !isDark
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    val mask = android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
+                        android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+                    val appearance = if (!isDark) mask else 0
+                    window.insetsController?.setSystemBarsAppearance(appearance, mask)
+                }
+            }
         }
     }
 
+    val currentStrings = com.example.notes.ui.i18n.LanguageManager.strings
     CompositionLocalProvider(
         LocalNotesTheme provides NotesThemeState(
             isDark = isDark,
             themeMode = themeMode,
             useDynamicColor = dynamicColor
-        )
+        ),
+        com.example.notes.ui.i18n.LocalAppStrings provides currentStrings
     ) {
         MaterialTheme(
             colorScheme = colorScheme,

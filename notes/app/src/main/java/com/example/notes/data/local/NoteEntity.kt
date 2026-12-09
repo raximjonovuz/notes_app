@@ -84,7 +84,12 @@ data class NoteEntity(
     val isConflict: Boolean = false,
     val conflictOriginalId: String? = null,
     val baseTitle: String? = null,
-    val baseContent: String? = null
+    val baseContent: String? = null,
+
+    // V6.0 per-note reminder (calendar + alarm)
+    val reminderAt: Long? = null,
+    val reminderRepeat: String = "NONE",
+    val reminderAlertMode: String = "SOUND"
 ) {
     /** True for non-deleted rows; used in every read query. */
     val isLive: Boolean get() = deletedAt == null

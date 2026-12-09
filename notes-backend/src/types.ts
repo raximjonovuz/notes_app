@@ -64,4 +64,9 @@ export interface Env {
      * aks holda 404 qaytaradi (mavjud emas deb). Google Sign-In bundan mustaqil.
      */
     ALLOW_PASSWORD_AUTH?: string;
+
+    /** Comma-separated admin emails allowed to view /admin/dashboard. */
+    ADMIN_EMAILS?: string;
+    /** Optional admin secret key checked via X-Admin-Key header. */
+    ADMIN_SECRET?: string;
 }

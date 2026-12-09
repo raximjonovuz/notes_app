@@ -2,6 +2,7 @@ import React from 'react';
 import { StickyNote, Star, Trash2 } from 'lucide-react';
 import { useNotes } from '../context/NotesContext';
 import type { NotesFilter } from '../context/NotesContext';
+import { useLanguage } from '../context/LanguageContext';
 
 interface SidebarProps {
   isOpen: boolean;
@@ -10,15 +11,16 @@ interface SidebarProps {
 
 export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onCloseMobile }) => {
   const { activeFilter, setActiveFilter, notes } = useNotes();
+  const { t } = useLanguage();
 
   const activeNotesCount = notes.filter((n) => n.is_trashed !== 1).length;
   const favNotesCount = notes.filter((n) => n.is_trashed !== 1 && n.is_favorite === 1).length;
   const trashCount = notes.filter((n) => n.is_trashed === 1).length;
 
   const navItems: Array<{ id: NotesFilter; label: string; icon: any; count: number }> = [
-    { id: 'all', label: 'Qaydlar', icon: StickyNote, count: activeNotesCount },
-    { id: 'favorites', label: 'Sevimlilar', icon: Star, count: favNotesCount },
-    { id: 'trash', label: 'Chiqindilar qutisi', icon: Trash2, count: trashCount },
+    { id: 'all', label: t.navNotes, icon: StickyNote, count: activeNotesCount },
+    { id: 'favorites', label: t.navFavorites, icon: Star, count: favNotesCount },
+    { id: 'trash', label: t.navTrash, icon: Trash2, count: trashCount },
   ];
 
   return (

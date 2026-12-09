@@ -87,7 +87,10 @@ data class NoteEditState(
     val isPinned: Boolean = false,
     val isFavorite: Boolean = false,
     val createdAt: Long = System.currentTimeMillis(),
-    val updatedAt: Long = System.currentTimeMillis()
+    val updatedAt: Long = System.currentTimeMillis(),
+    val reminderAt: Long? = null,
+    val reminderRepeat: String = "NONE",
+    val reminderAlertMode: String = "SOUND"
 ) {
     val content: String
         get() = blocksToPlainText(blocks)
@@ -195,6 +198,8 @@ class NoteEditViewModel(
     val canRedo: StateFlow<Boolean> = MutableStateFlow(false)
 
     private var isInitialized = false
+    @Volatile
+    private var isTrashedOrDeleted = false
     private var originalTitle: String = ""
     private var originalContent: String = ""
     private var originalColor: Int = 0
@@ -297,7 +302,10 @@ class NoteEditViewModel(
                     isPinned = note.isPinned,
                     isFavorite = note.isFavorite,
                     createdAt = note.createdAt,
-                    updatedAt = note.updatedAt
+                    updatedAt = note.updatedAt,
+                    reminderAt = note.reminderAt,
+                    reminderRepeat = note.reminderRepeat,
+                    reminderAlertMode = note.reminderAlertMode
                 )
                 originalTitle = note.title
                 originalContent = serializeBlocksToContent(blocks)
@@ -343,7 +351,7 @@ class NoteEditViewModel(
                 if (gaveUp && !announced) {
                     announced = true
                     emitMessage(
-                        "Rasm yuklanmadi, qayta urinib ko'ring"
+                        com.example.notes.ui.i18n.LanguageManager.currentStrings(appContext).imageUploadFailedBanner
                     )
                 }
             }
@@ -396,7 +404,7 @@ class NoteEditViewModel(
                         // any more.
                         com.example.notes.util.ImageRetryStore
                             .reset(appContext, fresh.id)
-                        emitMessage("Rasm yuklandi")
+                        emitMessage(com.example.notes.ui.i18n.LanguageManager.currentStrings(appContext).imageUploadedMessage)
                     },
                     onFailure = { e ->
                         Logger.w("NoteEditVM",
@@ -404,14 +412,14 @@ class NoteEditViewModel(
                         // Put the flag back so the badge reappears.
                         _imageUploadFailed.value = true
                         _failedImageUris.value = _failedImageUris.value + localUri
-                        emitMessage("Rasm yuklanmadi, qayta urinib ko'ring")
+                        emitMessage(com.example.notes.ui.i18n.LanguageManager.currentStrings(appContext).imageUploadFailedBanner)
                     }
                 )
             } catch (t: Throwable) {
                 Logger.w("NoteEditVM", "retryImageUpload crashed", t)
                 _imageUploadFailed.value = true
                 _failedImageUris.value = _failedImageUris.value + localUri
-                emitMessage("Rasm yuklanmadi, qayta urinib ko'ring")
+                emitMessage(com.example.notes.ui.i18n.LanguageManager.currentStrings(appContext).imageUploadFailedBanner)
             }
         }
     }
@@ -450,29 +458,37 @@ class NoteEditViewModel(
     fun onBlockValueChange(blockId: String, newValue: TextFieldValue) {
         val current = _state.value
         val targetBlock = current.blocks.firstOrNull { it.id == blockId } as? ContentBlock.TextBlock
+        val effectiveValue = if (targetBlock != null && !targetBlock.isChecklist && targetBlock.listType == 0) {
+            AutoListHelper.apply(targetBlock.text, newValue)
+        } else {
+            newValue
+        }
         // Only push an undo snapshot when the *visible* text actually
         // changes — pure selection/cursor moves shouldn't pollute the stack.
         // Also skip while the IME composition is active — the user is still
         // mid-edit and a snapshot here would lock in partial text.
-        if (targetBlock != null && targetBlock.text != newValue.text &&
-            newValue.composition == null
+        if (targetBlock != null && targetBlock.text != effectiveValue.text &&
+            effectiveValue.composition == null
         ) {
             pushUndoSnapshot()
         }
         val newBlocks = current.blocks.map { block ->
             if (block is ContentBlock.TextBlock && block.id == blockId) {
                 val aligned = StyleRanges.shiftOnTextChange(
-                    block.styleRanges, block.text, newValue.text
+                    ranges = block.styleRanges,
+                    oldText = block.text,
+                    newText = effectiveValue.text,
+                    newCursor = effectiveValue.selection.start.takeIf { effectiveValue.selection.collapsed }
                 )
                 block.copy(
-                    text = newValue.text,
-                    selection = newValue.selection,
+                    text = effectiveValue.text,
+                    selection = effectiveValue.selection,
                     styleRanges = aligned,
                     // FIX: per-line maps are keyed by line index; keep them
                     // attached to their lines when Enter / delete adds or
                     // removes lines above them.
-                    fontSizesByLine = remapLineMap(block.fontSizesByLine, block.text, newValue.text),
-                    listTypesByLine = remapLineMap(block.listTypesByLine, block.text, newValue.text)
+                    fontSizesByLine = remapLineMap(block.fontSizesByLine, block.text, effectiveValue.text),
+                    listTypesByLine = remapLineMap(block.listTypesByLine, block.text, effectiveValue.text)
                 )
             } else block
         }
@@ -480,7 +496,7 @@ class NoteEditViewModel(
             blocks = newBlocks,
             activeBlockId = blockId
         )
-        scheduleAutosaveIfReady(composing = newValue.composition != null)
+        scheduleAutosaveIfReady(composing = effectiveValue.composition != null)
     }
 
     /**
@@ -598,7 +614,7 @@ class NoteEditViewModel(
             null
         }
         if (localFile == null) {
-            emitMessage("Couldn't read the selected image — please try a different one.")
+            emitMessage(com.example.notes.ui.i18n.LanguageManager.currentStrings(appContext).imageReadError)
             return
         }
         val localUri = Uri.fromFile(localFile).toString()
@@ -664,8 +680,7 @@ class NoteEditViewModel(
                             e
                         )
                         emitMessage(
-                            "Image upload failed — kept on this device only. " +
-                                "It won't appear on other devices until you reconnect."
+                            com.example.notes.ui.i18n.LanguageManager.currentStrings(appContext).imageUploadKeptLocal
                         )
                     }
                 )
@@ -675,7 +690,7 @@ class NoteEditViewModel(
                     "addImageUri: upload crashed for $localUriString",
                     t
                 )
-                emitMessage("Image upload crashed — kept on this device only.")
+                emitMessage(com.example.notes.ui.i18n.LanguageManager.currentStrings(appContext).imageUploadKeptLocal)
             }
         }
     }
@@ -797,7 +812,7 @@ class NoteEditViewModel(
                     "resolveTargetBlock: document has no text blocks at all"
                 )
                 if (snackOnFallback) {
-                    emitMessage("Add some text before using the toolbar.")
+                    emitMessage(com.example.notes.ui.i18n.LanguageManager.currentStrings(appContext).addTextBeforeToolbar)
                 }
                 return null
             }
@@ -805,7 +820,7 @@ class NoteEditViewModel(
             // Per-character ops usually need the cursor; if there's no
             // cursor yet we target the first block but tell the user.
             emitMessage(
-                "Tap into a text block to position the toolbar there."
+                com.example.notes.ui.i18n.LanguageManager.currentStrings(appContext).tapIntoTextBlock
             )
         }
         return firstText.id to true
@@ -1062,23 +1077,51 @@ class NoteEditViewModel(
         return idx
     }
 
-    // FIX: step from the EFFECTIVE size of the caret line, not from the
-    // block default — otherwise A+ on a line that already has an override
-    // could never go past (blockDefault + 1).
+    /**
+     * Resolve the effective font size in sp (10..48) at the current cursor/selection.
+     */
+    fun effectiveFontSizeSp(block: ContentBlock.TextBlock): Int {
+        val pos = if (block.selection.collapsed) block.selection.start else block.selection.min
+        val spanSize = StyleRanges.attributeAt(block.styleRanges, pos).fontSizeSp
+        if (spanSize > 0) return spanSize.coerceIn(10, 48)
+        val lineIdx = cursorLineIndex(block)
+        val idx = block.fontSizeForLine(lineIdx).coerceIn(0, TEXT_SIZE_VALUES.lastIndex)
+        return TEXT_SIZE_VALUES[idx]
+    }
+
     fun decreaseTextSize() {
         val block = currentTextBlock() ?: return
-        applyFontSize(block, block.fontSizeForLine(cursorLineIndex(block)) - 1)
+        val currentSp = effectiveFontSizeSp(block)
+        setTextSizeSp((currentSp - 2).coerceIn(10, 48))
     }
 
     fun increaseTextSize() {
         val block = currentTextBlock() ?: return
-        applyFontSize(block, block.fontSizeForLine(cursorLineIndex(block)) + 1)
+        val currentSp = effectiveFontSizeSp(block)
+        setTextSizeSp((currentSp + 2).coerceIn(10, 48))
+    }
+
+    fun setTextSizeSp(sp: Int) {
+        val clamped = sp.coerceIn(10, 48)
+        commitActiveBlock { block ->
+            val sel = block.selection
+            val ranges = if (sel.collapsed) {
+                val current = StyleRanges.attributeAt(block.styleRanges, sel.start)
+                StyleRanges.anchorAtCursor(
+                    block.styleRanges,
+                    sel.start,
+                    current.withFontSizeSp(clamped)
+                )
+            } else {
+                StyleRanges.setFontSizeSp(block.styleRanges, sel, clamped)
+            }
+            block.copy(styleRanges = ranges)
+        }
     }
 
     fun setTextSizeIndex(index: Int) {
         val clamped = index.coerceIn(0, TEXT_SIZE_VALUES.lastIndex)
-        val block = currentTextBlock() ?: return
-        applyFontSize(block, clamped)
+        setTextSizeSp(TEXT_SIZE_VALUES[clamped])
     }
 
     /**
@@ -1210,10 +1253,18 @@ class NoteEditViewModel(
 
     private suspend fun performSaveLocked() {
         saveMutex.withLock {
+            if (isTrashedOrDeleted) return@withLock
             val current = _state.value
             val hasAnyImage = current.blocks.any { it is ContentBlock.ImageBlock }
-            val hasAnyText = current.blocks.any {
-                it is ContentBlock.TextBlock && it.text.isNotEmpty()
+            val hasAnyText = current.blocks.any { block ->
+                if (block !is ContentBlock.TextBlock) return@any false
+                if (!block.isChecklist) {
+                    block.text.isNotBlank()
+                } else {
+                    block.text.lines().any { line ->
+                        line.replace(Regex("""^\s*-\s*\[[ xX]?\]\s*"""), "").isNotBlank()
+                    }
+                }
             }
             // B10 — empty-note save policy:
             //   - Brand-new note (id == 0L) with no title, no text and
@@ -1263,7 +1314,10 @@ class NoteEditViewModel(
                         imageUris = joinImageUris(uris),
                         serverId = null,
                         userId = 0,
-                        isPinned = current.isPinned
+                        isPinned = current.isPinned,
+                        reminderAt = current.reminderAt,
+                        reminderRepeat = current.reminderRepeat,
+                        reminderAlertMode = current.reminderAlertMode
                     )
                     val id = repository.insertNote(toInsert)
                     Logger.d(
@@ -1292,7 +1346,10 @@ class NoteEditViewModel(
                         textSize = lastTextBlock?.fontSize ?: 1,
                         imageUris = joinImageUris(uris),
                         isPinned = current.isPinned,
-                        isFavorite = current.isFavorite
+                        isFavorite = current.isFavorite,
+                        reminderAt = current.reminderAt,
+                        reminderRepeat = current.reminderRepeat,
+                        reminderAlertMode = current.reminderAlertMode
                     )
                     repository.updateNote(merged)
                     Logger.d(
@@ -1339,6 +1396,50 @@ class NoteEditViewModel(
         }
     }
 
+    /** V6.0 — set or update a per-note reminder and schedule its exact alarm. */
+    fun setReminder(
+        context: android.content.Context,
+        reminderAt: Long,
+        repeat: String,
+        alertMode: String
+    ) {
+        _state.value = _state.value.copy(
+            reminderAt = reminderAt,
+            reminderRepeat = repeat,
+            reminderAlertMode = alertMode,
+            isDirty = true
+        )
+        pendingSaveJob?.cancel()
+        pendingSaveJob = applicationScope.launch {
+            performSaveLocked()
+            val savedId = _state.value.id
+            if (savedId > 0L) {
+                com.example.notes.alarm.NoteAlarmScheduler(context.applicationContext)
+                    .scheduleReminder(savedId, reminderAt, alertMode)
+            }
+        }
+    }
+
+    /** V6.0 — clear the per-note reminder and cancel any scheduled alarm. */
+    fun clearReminder(context: android.content.Context) {
+        val currentId = _state.value.id
+        _state.value = _state.value.copy(
+            reminderAt = null,
+            reminderRepeat = com.example.notes.alarm.NoteAlarmScheduler.REPEAT_NONE,
+            isDirty = true
+        )
+        if (currentId > 0L) {
+            com.example.notes.alarm.NoteAlarmScheduler(context.applicationContext)
+                .cancelReminder(currentId)
+            com.example.notes.notification.NoteNotificationHelper
+                .cancelNotification(context.applicationContext, currentId)
+        }
+        pendingSaveJob?.cancel()
+        pendingSaveJob = applicationScope.launch {
+            performSaveLocked()
+        }
+    }
+
     /**
      * V5.0.2 — flush any pending debounced push immediately. Called from
      * the editor's onBack() so the user doesn't have to wait the full
@@ -1368,42 +1469,41 @@ class NoteEditViewModel(
      */
     fun moveToTrash() {
         val current = _state.value
+        isTrashedOrDeleted = true
+        pendingSaveJob?.cancel()
         if (current.id == 0L) return
-        viewModelScope.launch {
-            try {
-                // Load the existing row so we preserve userId, serverId,
-                // isFavorite, isPinned and createdAt — see performSaveLocked
-                // for the same pattern.
-                val existing = repository.getNoteById(current.id)
-                if (existing == null) return@launch
-                val serializedContent = serializeBlocksToContent(
-                    current.blocks.map { b ->
-                        if (b is ContentBlock.TextBlock) {
-                            b.copy(styleRanges = StyleRanges.dropAnchors(b.styleRanges))
-                        } else b
-                    }
-                )
-                repository.moveToTrash(
-                    existing.copy(
-                        title = current.title,
-                        content = serializedContent,
-                        updatedAt = System.currentTimeMillis(),
-                        backgroundColor = current.backgroundColor
-                    )
-                )
-                // Trash is a server-visible state — flush immediately so
-                // other devices see it within the same session.
+        applicationScope.launch {
+            saveMutex.withLock {
                 try {
-                    val pushed = syncRepository.flushPendingPush()
-                    if (pushed > 0) {
-                        Logger.d("NoteEditVM", "moveToTrash: pushed $pushed note(s)")
+                    val existing = repository.getNoteById(current.id) ?: return@withLock
+                    val serializedContent = serializeBlocksToContent(
+                        current.blocks.map { b ->
+                            if (b is ContentBlock.TextBlock) {
+                                b.copy(styleRanges = StyleRanges.dropAnchors(b.styleRanges))
+                            } else b
+                        }
+                    )
+                    repository.moveToTrash(
+                        existing.copy(
+                            title = current.title,
+                            content = serializedContent,
+                            updatedAt = System.currentTimeMillis(),
+                            backgroundColor = current.backgroundColor,
+                            reminderAt = null
+                        )
+                    )
+                    try {
+                        val pushed = syncRepository.flushPendingPush()
+                        if (pushed > 0) {
+                            Logger.d("NoteEditVM", "moveToTrash: pushed $pushed note(s)")
+                        }
+                    } catch (t: Throwable) {
+                        Logger.w("NoteEditVM", "moveToTrash: push failed", t)
                     }
                 } catch (t: Throwable) {
-                    Logger.w("NoteEditVM", "moveToTrash: push failed", t)
+                    Logger.w("NoteEditVM", "moveToTrash: local move failed", t)
+                    _saveStatus.value = SaveStatus.Failed(t.message ?: "Delete failed")
                 }
-            } catch (t: Throwable) {
-                Logger.w("NoteEditVM", "moveToTrash: local move failed", t)
-                _saveStatus.value = SaveStatus.Failed(t.message ?: "Delete failed")
             }
         }
     }

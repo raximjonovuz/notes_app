@@ -12,29 +12,40 @@ import {
   User as UserIcon,
   X,
   CheckCircle2,
+  BarChart3,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useNotes } from '../context/NotesContext';
 import { useTheme } from '../context/ThemeContext';
+import { useLanguage } from '../context/LanguageContext';
 import { NotesLogo } from './NotesLogo';
 
 interface HeaderProps {
   onToggleSidebar: () => void;
   onOpenLogin: () => void;
   onOpenSettings: () => void;
+  onOpenAdmin?: () => void;
 }
 
 export const Header: React.FC<HeaderProps> = ({
   onToggleSidebar,
   onOpenLogin,
   onOpenSettings,
+  onOpenAdmin,
 }) => {
   const { user, isAuthenticated, logout } = useAuth();
   const { searchQuery, setSearchQuery, viewMode, setViewMode, isSyncing, syncNow, lastSyncTime } = useNotes();
   const { isDark, toggleTheme } = useTheme();
+  const { t, localeTag } = useLanguage();
 
   const [showProfileMenu, setShowProfileMenu] = useState(false);
   const [showSettingsMenu, setShowSettingsMenu] = useState(false);
+
+  const isAdminUser =
+    !!user?.email &&
+    ['raximjonozod1727@gmail.com', 'support@raximjonov.uz'].includes(
+      user.email.trim().toLowerCase()
+    );
 
   return (
     <header className="sticky top-0 z-40 bg-white dark:bg-[#202124] border-b border-[#e0e0e0] dark:border-[#5f6368]/60 px-2 sm:px-4 h-14 sm:h-16 flex items-center justify-between gap-1 sm:gap-4 transition-colors select-none">
@@ -43,7 +54,7 @@ export const Header: React.FC<HeaderProps> = ({
         <button
           onClick={onToggleSidebar}
           className="w-10 h-10 sm:w-12 sm:h-12 rounded-full hover:bg-gray-100 dark:hover:bg-white/10 text-[#5f6368] dark:text-[#e8eaed] flex items-center justify-center transition-colors cursor-pointer"
-          title="Asosiy menyu"
+          title={t.mainMenu}
         >
           <Menu className="w-5 h-5 sm:w-6 sm:h-6" />
         </button>
@@ -69,7 +80,7 @@ export const Header: React.FC<HeaderProps> = ({
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Qidirish..."
+            placeholder={t.searchPlaceholder}
             className="w-full h-10 sm:h-12 pl-9 sm:pl-12 pr-8 sm:pr-10 bg-[#f1f3f4] dark:bg-[#525355]/30 focus:bg-white dark:focus:bg-[#202124] text-[#202124] dark:text-[#e8eaed] placeholder-[#5f6368] dark:placeholder-[#9aa0a6] rounded-lg focus:shadow-[0_1px_1px_0_rgba(65,69,73,0.3),0_1px_3px_1px_rgba(65,69,73,0.15)] focus:outline-none transition-all text-xs sm:text-base border border-transparent focus:border-transparent"
           />
           {searchQuery && (
@@ -91,10 +102,10 @@ export const Header: React.FC<HeaderProps> = ({
           disabled={isSyncing}
           title={
             isSyncing
-              ? 'Sinxronlanmoqda...'
+              ? t.syncingTooltip
               : lastSyncTime
-              ? `Oxirgi sinxron: ${lastSyncTime.toLocaleTimeString()}`
-              : 'Yangilash'
+              ? `${t.lastSyncPrefix}: ${lastSyncTime.toLocaleTimeString(localeTag)}`
+              : t.refreshTooltip
           }
           className="w-10 h-10 rounded-full hover:bg-gray-100 dark:hover:bg-white/10 text-[#5f6368] dark:text-[#e8eaed] flex items-center justify-center transition-colors cursor-pointer"
         >
@@ -104,7 +115,7 @@ export const Header: React.FC<HeaderProps> = ({
         {/* View Mode Switcher */}
         <button
           onClick={() => setViewMode(viewMode === 'grid' ? 'linear' : 'grid')}
-          title={viewMode === 'grid' ? "Ro'yxat ko'rinishi" : "Setka ko'rinishi"}
+          title={viewMode === 'grid' ? t.listViewTooltip : t.gridViewTooltip}
           className="w-10 h-10 rounded-full hover:bg-gray-100 dark:hover:bg-white/10 text-[#5f6368] dark:text-[#e8eaed] hidden sm:flex items-center justify-center transition-colors cursor-pointer"
         >
           {viewMode === 'grid' ? <Rows className="w-5 h-5" /> : <LayoutGrid className="w-5 h-5" />}
@@ -114,7 +125,7 @@ export const Header: React.FC<HeaderProps> = ({
         <div className="relative">
           <button
             onClick={() => setShowSettingsMenu(!showSettingsMenu)}
-            title="Sozlamalar"
+            title={t.settingsTitle}
             className="w-10 h-10 rounded-full hover:bg-gray-100 dark:hover:bg-white/10 text-[#5f6368] dark:text-[#e8eaed] flex items-center justify-center transition-colors cursor-pointer"
           >
             <Settings className="w-5 h-5" />
@@ -135,7 +146,7 @@ export const Header: React.FC<HeaderProps> = ({
                   className="w-full px-4 py-2.5 text-left text-sm hover:bg-gray-100 dark:hover:bg-white/10 flex items-center gap-3 transition-colors cursor-pointer"
                 >
                   <Settings className="w-4 h-4 text-[#5f6368] dark:text-[#9aa0a6]" />
-                  <span>Sozlamalar</span>
+                  <span>{t.settingsTitle}</span>
                 </button>
 
                 <button
@@ -151,9 +162,22 @@ export const Header: React.FC<HeaderProps> = ({
                     ) : (
                       <Moon className="w-4 h-4 text-[#2D6A4F]" />
                     )}
-                    <span>{isDark ? "Yorug' mavzuni yoqish" : "Qorong'i mavzuni yoqish"}</span>
+                    <span>{isDark ? t.enableLightTheme : t.enableDarkTheme}</span>
                   </div>
                 </button>
+
+                {onOpenAdmin && isAdminUser && (
+                  <button
+                    onClick={() => {
+                      setShowSettingsMenu(false);
+                      onOpenAdmin();
+                    }}
+                    className="w-full px-4 py-2.5 text-left text-sm hover:bg-gray-100 dark:hover:bg-white/10 flex items-center gap-3 transition-colors cursor-pointer border-t border-gray-100 dark:border-[#3c4043] mt-1 pt-2.5"
+                  >
+                    <BarChart3 className="w-4 h-4 text-[#2D6A4F] dark:text-[#74C69D]" />
+                    <span>{t.adminPanel}</span>
+                  </button>
+                )}
               </div>
             </>
           )}
@@ -187,7 +211,7 @@ export const Header: React.FC<HeaderProps> = ({
                       </p>
                       <div className="flex items-center gap-1 text-xs text-[#2D6A4F] dark:text-[#74C69D] font-medium mt-0.5">
                         <CheckCircle2 className="w-3.5 h-3.5" />
-                        <span>Sinxronlangan</span>
+                        <span>{t.syncedBadge}</span>
                       </div>
                     </div>
                   </div>
@@ -199,7 +223,7 @@ export const Header: React.FC<HeaderProps> = ({
                     className="w-full mt-3 px-3 py-2 text-left text-sm text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 rounded-lg flex items-center gap-2 transition-colors cursor-pointer font-medium"
                   >
                     <LogOut className="w-4 h-4" />
-                    Chiqish
+                    {t.logOut}
                   </button>
                 </div>
               </>
@@ -211,7 +235,7 @@ export const Header: React.FC<HeaderProps> = ({
             className="ml-2 px-4 py-1.5 bg-[#2D6A4F] hover:bg-[#1B4332] active:scale-95 text-white font-medium rounded-full text-xs sm:text-sm shadow-xs transition-all flex items-center gap-1.5 cursor-pointer"
           >
             <UserIcon className="w-4 h-4" />
-            <span>Kirish</span>
+            <span>{t.signIn}</span>
           </button>
         )}
       </div>

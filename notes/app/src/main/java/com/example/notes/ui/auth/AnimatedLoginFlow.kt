@@ -42,6 +42,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Email
+import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -78,6 +79,9 @@ import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.notes.data.local.AuthStore
+import com.example.notes.ui.i18n.AppLanguage
+import com.example.notes.ui.i18n.LanguageManager
+import com.example.notes.ui.i18n.appStrings
 import com.example.notes.ui.splash.AnimatedNotesVector
 import com.example.notes.ui.theme.Forest700
 import com.example.notes.ui.theme.Forest800
@@ -102,6 +106,8 @@ fun AnimatedLoginFlow(
     startAsSplash: Boolean = true
 ) {
     val context = LocalContext.current
+    val s = appStrings()
+    val currentLanguage = LanguageManager.language
     val viewModel: AuthViewModel = viewModel(
         factory = AuthViewModel.factory(context.applicationContext as Application)
     )
@@ -163,7 +169,7 @@ fun AnimatedLoginFlow(
         if (idToken != null) {
             viewModel.submitGoogle(idToken)
         } else {
-            viewModel.setGoogleError("No Google ID token returned.")
+            viewModel.setGoogleError(LanguageManager.currentStrings(context).googleNoTokenError)
         }
     }
 
@@ -192,7 +198,9 @@ fun AnimatedLoginFlow(
             .addOnFailureListener { e ->
                 Logger.w("AnimatedLoginFlow", "beginSignIn failed", e)
                 inFlight = false
-                viewModel.setGoogleError("Google sign-in unavailable: ${e.localizedMessage ?: e.message}")
+                viewModel.setGoogleError(
+                    LanguageManager.currentStrings(context).googleUnavailableError(e.localizedMessage ?: e.message ?: "")
+                )
             }
     }
 
@@ -202,10 +210,16 @@ fun AnimatedLoginFlow(
 
     val view = LocalView.current
     if (!view.isInEditMode) {
-        SideEffect {
+        androidx.compose.runtime.DisposableEffect(view) {
             val window = (context as? Activity)?.window
             if (window != null) {
-                WindowCompat.getInsetsController(window, view).isAppearanceLightStatusBars = false
+                WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightStatusBars = false
+            }
+            onDispose {
+                if (window != null) {
+                    val lightIcons = !com.example.notes.ui.theme.ThemeManager.darkMode
+                    WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightStatusBars = lightIcons
+                }
             }
         }
     }
@@ -277,7 +291,7 @@ fun AnimatedLoginFlow(
                     )
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        text = "Capture your thoughts effortlessly",
+                        text = s.splashTagline,
                         style = MaterialTheme.typography.bodyMedium.copy(
                             fontSize = 15.sp,
                             letterSpacing = 0.2.sp
@@ -286,16 +300,16 @@ fun AnimatedLoginFlow(
                     )
                 }
             } else {
-                Row(
+                Column(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(horizontal = 24.dp, vertical = 20.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                        .padding(horizontal = 24.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.Center
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         if (!isEntryPoint) {
                             IconButton(
@@ -307,38 +321,96 @@ fun AnimatedLoginFlow(
                             ) {
                                 Icon(
                                     imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                                    contentDescription = "Back",
+                                    contentDescription = s.back,
                                     tint = Color.White,
                                     modifier = Modifier.size(20.dp)
                                 )
                             }
-                            Spacer(Modifier.height(12.dp))
+                        } else {
+                            Spacer(Modifier.width(1.dp))
                         }
-                        Text(
-                            text = "Notes.",
-                            style = MaterialTheme.typography.headlineMedium.copy(
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 30.sp,
-                                letterSpacing = (-0.5).sp
-                            ),
-                            color = Color.White
-                        )
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            text = "Your ideas, securely synced",
-                            style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp),
-                            color = Mist100.copy(alpha = 0.88f)
-                        )
+
+                        // Compact language switcher pill (UZ / RU / EN)
+                        Row(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(Color.White.copy(alpha = 0.14f))
+                                .padding(horizontal = 6.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Language,
+                                contentDescription = s.languageTitle,
+                                tint = Mist100,
+                                modifier = Modifier
+                                    .padding(start = 4.dp, end = 2.dp)
+                                    .size(15.dp)
+                            )
+                            AppLanguage.entries.forEach { lang ->
+                                val selected = currentLanguage == lang
+                                Box(
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(
+                                            if (selected) Color.White else Color.Transparent
+                                        )
+                                        .clickable {
+                                            LanguageManager.setLanguage(context, lang)
+                                        }
+                                        .padding(horizontal = 9.dp, vertical = 4.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = lang.shortLabel,
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 11.sp
+                                        ),
+                                        color = if (selected) Forest950 else Color.White
+                                    )
+                                }
+                            }
+                        }
                     }
 
-                    AnimatedNotesVector(
-                        sizeDp = vectorSize,
-                        tintColor = Sage400,
-                        accentColor = Mist100,
-                        primaryColor = Forest700,
-                        isPreCompleted = true,
-                        modifier = Modifier.padding(start = 12.dp)
-                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.Center
+                        ) {
+                            Text(
+                                text = "Notes.",
+                                style = MaterialTheme.typography.headlineMedium.copy(
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 30.sp,
+                                    letterSpacing = (-0.5).sp
+                                ),
+                                color = Color.White
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = s.loginSubtitle,
+                                style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp),
+                                color = Mist100.copy(alpha = 0.88f)
+                            )
+                        }
+
+                        AnimatedNotesVector(
+                            sizeDp = vectorSize,
+                            tintColor = Sage400,
+                            accentColor = Mist100,
+                            primaryColor = Forest700,
+                            isPreCompleted = true,
+                            modifier = Modifier.padding(start = 12.dp)
+                        )
+                    }
                 }
             }
         }
@@ -378,7 +450,7 @@ fun AnimatedLoginFlow(
                 ) {
                     Column(modifier = Modifier.fillMaxWidth()) {
                         Text(
-                            text = "Welcome to Notes",
+                            text = s.welcomeTitle,
                             style = MaterialTheme.typography.headlineSmall.copy(
                                 fontWeight = FontWeight.Bold,
                                 letterSpacing = (-0.4).sp
@@ -387,7 +459,7 @@ fun AnimatedLoginFlow(
                         )
                         Spacer(Modifier.height(6.dp))
                         Text(
-                            text = "Sign in to keep your notes synchronized and backed up across all your devices.",
+                            text = s.welcomeBody,
                             style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 21.sp),
                             color = Color(0xFF5F6368)
                         )
@@ -435,7 +507,7 @@ fun AnimatedLoginFlow(
                                 )
                                 Spacer(Modifier.width(14.dp))
                                 Text(
-                                    text = "Connecting to Google…",
+                                    text = s.connectingToGoogle,
                                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Medium),
                                     color = Forest950
                                 )
@@ -456,7 +528,7 @@ fun AnimatedLoginFlow(
                                 }
                                 Spacer(Modifier.width(14.dp))
                                 Text(
-                                    text = "Continue with Google",
+                                    text = s.continueWithGoogle,
                                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                                     color = Forest950
                                 )
@@ -504,7 +576,7 @@ fun AnimatedLoginFlow(
                             .height(52.dp)
                     ) {
                         Text(
-                            text = "Continue as Guest",
+                            text = s.continueAsGuest,
                             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Medium),
                             color = Color(0xFF44474E)
                         )
@@ -541,14 +613,14 @@ fun AnimatedLoginFlow(
                             )
                             Spacer(Modifier.width(6.dp))
                             Text(
-                                text = "End-to-End Encrypted & Private",
+                                text = s.encryptedAndPrivate,
                                 style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                                 color = Forest700
                             )
                         }
                         Spacer(Modifier.height(6.dp))
                         Text(
-                            text = "Your notes are private to you. We never sell or inspect your personal data.",
+                            text = s.privacyNotice,
                             style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp, lineHeight = 16.sp),
                             color = Color(0xFF8E919A),
                             textAlign = TextAlign.Center
@@ -560,7 +632,7 @@ fun AnimatedLoginFlow(
                 if (state.savedAccounts.isNotEmpty()) {
                     Spacer(Modifier.height(28.dp))
                     Text(
-                        text = "Saved accounts",
+                        text = s.savedAccounts,
                         style = MaterialTheme.typography.labelLarge,
                         color = Color(0xFF44474E),
                         modifier = Modifier
@@ -595,7 +667,7 @@ fun AnimatedLoginFlow(
                                         color = Forest950
                                     )
                                     Text(
-                                        text = "Tap to switch",
+                                        text = s.tapToSwitch,
                                         style = MaterialTheme.typography.bodySmall,
                                         color = Color(0xFF8E919A)
                                     )

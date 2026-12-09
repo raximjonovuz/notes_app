@@ -1,10 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { X, Shield, Loader2, AlertCircle } from 'lucide-react';
 import { useAuth, GOOGLE_CLIENT_ID } from '../context/AuthContext';
+import { useLanguage } from '../context/LanguageContext';
 import { NotesLogo } from './NotesLogo';
 
 export const LoginModal: React.FC = () => {
   const { isLoginModalOpen, closeLoginModal, loginWithGoogle, isLoading, error, clearError } = useAuth();
+  const { language, t } = useLanguage();
   const [localError, setLocalError] = useState<string | null>(null);
   const [isGoogleLoading, setIsGoogleLoading] = useState<boolean>(false);
   const googleBtnRef = useRef<HTMLDivElement>(null);
@@ -27,7 +29,7 @@ export const LoginModal: React.FC = () => {
               try {
                 await loginWithGoogle(response.credential);
               } catch (e: any) {
-                setLocalError(e.message || 'Google token tasdiqlanmadi');
+                setLocalError(e.message || t.googleTokenError);
               } finally {
                 setIsGoogleLoading(false);
               }
@@ -43,6 +45,7 @@ export const LoginModal: React.FC = () => {
             type: 'standard',
             shape: 'pill',
             text: 'continue_with',
+            locale: language,
             width: 280,
           });
         }
@@ -59,7 +62,7 @@ export const LoginModal: React.FC = () => {
       script.onload = initGsi;
       document.body.appendChild(script);
     }
-  }, [isLoginModalOpen, clearError, loginWithGoogle]);
+  }, [isLoginModalOpen, clearError, loginWithGoogle, language, t.googleTokenError]);
 
   if (!isLoginModalOpen) return null;
 
@@ -83,7 +86,7 @@ export const LoginModal: React.FC = () => {
             <NotesLogo size={48} />
             <div>
               <h3 className="text-xl font-bold tracking-tight">Notes.</h3>
-              <p className="text-xs text-[#D8F3DC]/80 font-medium">Your ideas, securely synced</p>
+              <p className="text-xs text-[#D8F3DC]/80 font-medium">{t.loginModalSubtitle}</p>
             </div>
           </div>
         </div>
@@ -91,10 +94,10 @@ export const LoginModal: React.FC = () => {
         {/* Content */}
         <div className="p-6 flex flex-col items-center text-center">
           <h4 className="text-lg font-semibold text-gray-900 dark:text-gray-100 mb-1">
-            Google orqali kiring
+            {t.loginModalHeading}
           </h4>
           <p className="text-xs text-gray-500 dark:text-gray-400 mb-6 max-w-xs">
-            Barcha qaydlaringiz mobil ilova va web o'rtasida avtomatik sinxronlanadi.
+            {t.loginModalBody}
           </p>
 
           {currentErr && (
@@ -109,7 +112,7 @@ export const LoginModal: React.FC = () => {
               <div className="w-[280px] h-[46px] rounded-full border border-gray-300 dark:border-gray-700 bg-white dark:bg-[#303134] flex items-center justify-center gap-2">
                 <Loader2 className="w-5 h-5 text-blue-600 animate-spin" />
                 <span className="text-sm font-medium text-gray-700 dark:text-gray-300">
-                  Ulanmoqda…
+                  {t.connectingShort}
                 </span>
               </div>
             ) : (
@@ -119,7 +122,7 @@ export const LoginModal: React.FC = () => {
 
           <div className="flex items-center gap-1.5 text-[11px] text-[#2D6A4F] dark:text-[#74C69D] font-medium">
             <Shield className="w-3.5 h-3.5" />
-            <span>Xavfsiz va shifrlangan ma'lumotlar</span>
+            <span>{t.encryptedDataBadge}</span>
           </div>
         </div>
       </div>

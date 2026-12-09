@@ -31,6 +31,16 @@ export default defineConfig({
         changeOrigin: true,
         secure: true,
       },
+      '/telemetry': {
+        target: 'https://notes-backend.raximjonozod1727.workers.dev',
+        changeOrigin: true,
+        secure: true,
+      },
+      '/admin/dashboard': {
+        target: 'https://notes-backend.raximjonozod1727.workers.dev',
+        changeOrigin: true,
+        secure: true,
+      },
     },
   },
 })

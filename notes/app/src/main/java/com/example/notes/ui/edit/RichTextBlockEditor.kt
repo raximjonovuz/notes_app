@@ -51,7 +51,9 @@ fun v3VisualTransformation(
     text: String,
     paragraphs: List<ParagraphRun>,
     spans: List<CharSpan>,
-    baseTextColor: Color
+    baseTextColor: Color,
+    searchQuery: String = "",
+    activeMatchRange: TextRange? = null
 ): VisualTransformation = VisualTransformation { raw ->
     val rawStr = raw.text
     val annotated = buildAnnotatedString {
@@ -92,22 +94,47 @@ fun v3VisualTransformation(
                 fontWeight = if (s.bold) FontWeight.Bold else null,
                 fontStyle = if (s.italic) FontStyle.Italic else null,
                 textDecoration = decorations.takeIf { it.isNotEmpty() }?.let { TextDecoration.combine(it) },
-                color = s.colorKey?.let { colorForKey(it) } ?: Color.Unspecified
+                color = s.colorKey?.let { colorForKey(it) } ?: Color.Unspecified,
+                fontSize = if (s.fontSizeSp > 0) s.fontSizeSp.sp else androidx.compose.ui.unit.TextUnit.Unspecified
             )
             addStyle(spanStyle, start, end)
+        }
+
+        // 3. Apply in-note search highlights (all matches + active current match)
+        val q = searchQuery.trim()
+        if (q.isNotEmpty() && rawStr.isNotEmpty()) {
+            var idx = 0
+            while (idx < rawStr.length) {
+                val found = rawStr.indexOf(q, startIndex = idx, ignoreCase = true)
+                if (found < 0) break
+                val end = (found + q.length).coerceAtMost(rawStr.length)
+                val isCurrent = activeMatchRange != null &&
+                    activeMatchRange.start == found &&
+                    activeMatchRange.end == end
+                addStyle(
+                    SpanStyle(
+                        background = if (isCurrent) Color(0xFFFFB300) else Color(0x66FFD54F),
+                        color = if (isCurrent) Color(0xFF111111) else Color.Unspecified,
+                        fontWeight = if (isCurrent) FontWeight.Bold else null
+                    ),
+                    found,
+                    end
+                )
+                idx = end
+            }
         }
     }
     TransformedText(annotated, OffsetMapping.Identity)
 }
 
 private fun colorForKey(key: String): Color = when (key.lowercase()) {
+    "red" -> Color(0xFFD32F2F)
+    "green" -> Color(0xFF388E3C)
+    "blue" -> Color(0xFF1976D2)
+    "purple" -> Color(0xFF7B1FA2)
+    "orange" -> Color(0xFFF57C00)
     "yellow" -> Color(0xFFF9A825)
-    "blue" -> Color(0xFF1565C0)
     "pink" -> Color(0xFFAD1457)
-    "green" -> Color(0xFF2E7D32)
-    "orange" -> Color(0xFFEF6C00)
-    "purple" -> Color(0xFF6A1B9A)
-    "red" -> Color(0xFFC62828)
     "teal" -> Color(0xFF00695C)
     "gray" -> Color(0xFF37474F)
     else -> Color.Unspecified
@@ -120,15 +147,18 @@ fun RichTextBlockEditor(
     spans: List<CharSpan>,
     onValueChange: (TextFieldValue) -> Unit,
     modifier: Modifier = Modifier,
+    placeholder: String = "Type here...",
     onBlockFocused: () -> Unit = {},
-    focusRequester: FocusRequester? = null
+    focusRequester: FocusRequester? = null,
+    searchQuery: String = "",
+    activeMatchRange: TextRange? = null
 ) {
     val textColor = MaterialTheme.colorScheme.onSurface
-    val visualTransformation = remember(value.text, paragraphs, spans, textColor) {
-        v3VisualTransformation(value.text, paragraphs, spans, textColor)
+    val visualTransformation = remember(value.text, paragraphs, spans, textColor, searchQuery, activeMatchRange) {
+        v3VisualTransformation(value.text, paragraphs, spans, textColor, searchQuery, activeMatchRange)
     }
 
-    var localValue by remember(value.text) { mutableStateOf(value) }
+    var localValue by remember { mutableStateOf(value) }
 
     LaunchedEffect(value) {
         if (value.text != localValue.text || value.selection != localValue.selection) {
@@ -162,7 +192,8 @@ fun RichTextBlockEditor(
         cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
         textStyle = MaterialTheme.typography.bodyLarge.copy(
             color = textColor,
-            textAlign = TextAlign.Start
+            textAlign = TextAlign.Start,
+            lineHeight = androidx.compose.ui.unit.TextUnit.Unspecified
         ),
         keyboardOptions = KeyboardOptions(
             keyboardType = KeyboardType.Text,
@@ -174,7 +205,7 @@ fun RichTextBlockEditor(
             Box(modifier = Modifier.fillMaxWidth()) {
                 if (localValue.text.isEmpty()) {
                     Text(
-                        text = "Type here...",
+                        text = placeholder,
                         style = MaterialTheme.typography.bodyLarge.copy(
                             color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
                             textAlign = TextAlign.Start

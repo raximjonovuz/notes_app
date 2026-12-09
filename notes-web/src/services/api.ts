@@ -152,4 +152,66 @@ export const api = {
       body: formData,
     });
   },
+
+  // Telemetry (anonymous or authenticated session heartbeat)
+  async sendTelemetrySession(payload: {
+    install_id: string;
+    session_id: string;
+    platform: string;
+    device_model: string;
+    os_version: string;
+    app_version: string;
+    locale: string;
+    started_at: number;
+    duration_sec: number;
+  }): Promise<void> {
+    const token = getStoredToken();
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+    };
+    if (token) {
+      headers['Authorization'] = `Bearer ${token}`;
+    }
+    const fullUrl = API_BASE ? `${API_BASE}/telemetry/session` : '/telemetry/session';
+    await fetch(fullUrl, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(payload),
+      keepalive: true,
+    });
+  },
+
+  // Admin Dashboard Report
+  async getAdminDashboard(days: number = 14, adminKey?: string): Promise<any> {
+    const token = getStoredToken();
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+    };
+    if (token) {
+      headers['Authorization'] = `Bearer ${token}`;
+    }
+    if (adminKey && adminKey.trim()) {
+      headers['X-Admin-Key'] = adminKey.trim();
+    }
+    const fullUrl = API_BASE
+      ? `${API_BASE}/admin/dashboard?days=${days}`
+      : `/admin/dashboard?days=${days}`;
+    const res = await fetch(fullUrl, {
+      method: 'GET',
+      headers,
+    });
+    if (!res.ok) {
+      let msg = `So'rov xatosi (${res.status})`;
+      try {
+        const err = await res.json();
+        if (err?.error) msg = err.error;
+      } catch {
+        // ignore
+      }
+      const error = new Error(msg) as Error & { status?: number };
+      error.status = res.status;
+      throw error;
+    }
+    return res.json();
+  },
 };

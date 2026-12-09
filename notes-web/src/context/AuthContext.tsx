@@ -7,6 +7,7 @@ import {
   clearAuthSession,
   isSessionExpired,
 } from '../services/storage';
+import { useLanguage } from './LanguageContext';
 
 export const GOOGLE_CLIENT_ID = '506282696730-jmrbedtsp0ce2onj5q5uo5hcg8k89lo6.apps.googleusercontent.com';
 
@@ -26,6 +27,7 @@ interface AuthContextType {
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const { t } = useLanguage();
   const [user, setUser] = useState<User | null>(getStoredUser());
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
@@ -41,11 +43,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const handleUnauthorized = () => {
       clearAuthSession();
       setUser(null);
-      setError('Sessiya muddati tugadi. Qaytadan kiring.');
+      setError(t.sessionExpiredError);
     };
     window.addEventListener('notes:unauthorized', handleUnauthorized);
     return () => window.removeEventListener('notes:unauthorized', handleUnauthorized);
-  }, []);
+  }, [t.sessionExpiredError]);
 
   // Check 3-day session expiry on mount and periodically / on visibility change
   useEffect(() => {
@@ -53,7 +55,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (getStoredToken() && isSessionExpired()) {
         clearAuthSession();
         setUser(null);
-        setError('3 kunlik faolsizlik sababli tizimdan chiqildi.');
+        setError(t.inactivityLogoutError);
       }
     };
 
@@ -71,7 +73,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       clearInterval(interval);
       document.removeEventListener('visibilitychange', onVisibilityChange);
     };
-  }, []);
+  }, [t.inactivityLogoutError]);
 
   // Check token and user on initial mount
   useEffect(() => {
@@ -102,7 +104,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setUser(res.user);
       closeLoginModal();
     } catch (e: any) {
-      setError(e.message || 'Google orqali kirishda xatolik yuz berdi.');
+      setError(e.message || t.googleLoginFailedError);
       throw e;
     } finally {
       setIsLoading(false);
