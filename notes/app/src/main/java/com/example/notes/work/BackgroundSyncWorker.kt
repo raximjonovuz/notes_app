@@ -34,6 +34,9 @@ class BackgroundSyncWorker(
 ) : CoroutineWorker(appContext, params) {
 
     override suspend fun doWork(): Result {
+        // Also check Google Play for a newer app release and notify once per version.
+        com.example.notes.notification.AppUpdateNotifier.checkAndNotifyIfAvailable(applicationContext)
+
         val repo = SyncRepositoryLocator.get() ?: return Result.success()
         return try {
             val outcome = repo.syncIfOnline()
