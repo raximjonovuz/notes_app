@@ -8,8 +8,6 @@ import {
     adminUpdateUserVoiceLimitRoute,
     adminUpdateVoiceSettingsRoute,
     getVoiceQuotaRoute,
-    getVoiceTestQuotaRoute,
-    isVoiceTestRequest,
     transcribeVoiceRoute,
 } from './routes/voice';
 
@@ -85,14 +83,6 @@ export default {
                 return new Response('Notes Backend API — v5.3', {
                     headers: { 'Content-Type': 'text/plain', ...corsHeaders() },
                 });
-            }
-
-            // Temporary: the developer's test build may use AI writing as a guest.
-            if (path.startsWith('/ai/') && isVoiceTestRequest(request, env)) {
-                if (path === '/ai/quota' && method === 'GET') return getVoiceTestQuotaRoute();
-                if (path === '/ai/transcribe' && method === 'POST') {
-                    return transcribeVoiceRoute(request, null, env);
-                }
             }
 
             // Authenticated routes — bearer token required.

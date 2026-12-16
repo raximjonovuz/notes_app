@@ -127,16 +127,15 @@ fun VoiceInputBottomSheet(
 
     var quota by remember { mutableStateOf<VoiceQuotaResponse?>(null) }
     var quotaLoading by remember { mutableStateOf(false) }
-    val testAccess = com.example.notes.BuildConfig.VOICE_TEST_KEY.isNotEmpty()
-    var isSignedIn by remember { mutableStateOf(testAccess || AuthStore.getActive(context) != null) }
+    var isSignedIn by remember { mutableStateOf(AuthStore.getActive(context) != null) }
 
     var isTranscribing by remember { mutableStateOf(false) }
     var transcribeError by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(Unit) {
         val active = AuthStore.getActive(context)
-        isSignedIn = testAccess || active != null
-        if (isSignedIn) {
+        isSignedIn = active != null
+        if (active != null) {
             quotaLoading = true
             ApiClient.getVoiceQuota().onSuccess { quota = it }
             quotaLoading = false

@@ -1,8 +1,6 @@
 # 1.3.0 (versionCode 13) chiqarish ro'yxati
 
 ## Sinovdan keyin, AAB yig'ishdan oldin
-- [ ] Serverdan test kalitini o'chirish: `cd notes-backend; npx wrangler secret delete VOICE_TEST_KEY`
-- [ ] Test kodi (`VOICE_TEST_KEY`, `isVoiceTestRequest`) olib tashlanadi. AAB ga kalit baribir kirmaydi (`bundleRelease` da bo'sh).
 - [ ] Limitni 10 daqiqaga o'tkazish (D1 konsolida):
       `UPDATE app_settings SET value='6000' WHERE key='default_google_voice_tokens';`
       `UPDATE users SET voice_token_limit=6000 WHERE voice_token_limit=3000;`

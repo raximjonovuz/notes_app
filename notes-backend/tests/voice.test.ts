@@ -5,7 +5,6 @@ import {
     cyrillicUzToLatin,
     detectAudioType,
     getVoiceQuotaRoute,
-    isVoiceTestRequest,
     mp4DurationMs,
     resetVoiceSchemaFlagForTests,
     transcribeVoiceRoute,
@@ -468,19 +467,6 @@ describe('Voice STT, token limits & R2 audio uploads', () => {
         } finally {
             globalThis.fetch = originalFetch;
         }
-    });
-});
-
-describe('temporary test access', () => {
-    const key = 'k'.repeat(40);
-    const req = (value?: string) =>
-        new Request('https://x/ai/quota', { headers: value ? { 'X-Voice-Test-Key': value } : {} });
-
-    it('needs a configured key and an exact match', () => {
-        expect(isVoiceTestRequest(req(key), { VOICE_TEST_KEY: key } as Env)).toBe(true);
-        expect(isVoiceTestRequest(req('wrong'), { VOICE_TEST_KEY: key } as Env)).toBe(false);
-        expect(isVoiceTestRequest(req(), { VOICE_TEST_KEY: key } as Env)).toBe(false);
-        expect(isVoiceTestRequest(req(''), {} as Env)).toBe(false);
     });
 });
 

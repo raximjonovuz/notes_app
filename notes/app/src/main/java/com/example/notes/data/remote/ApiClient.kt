@@ -699,8 +699,6 @@ object ApiClient {
         val builder = Request.Builder().url(BASE_URL + path)
         authHeaders().forEach { (k, v) -> builder.header(k, v) }
         builder.header("Accept", "application/json")
-        val testKey = com.example.notes.BuildConfig.VOICE_TEST_KEY
-        if (testKey.isNotEmpty() && path.startsWith("/ai/")) builder.header("X-Voice-Test-Key", testKey)
         when (method) {
             "GET" -> builder.get()
             "DELETE" -> builder.delete()

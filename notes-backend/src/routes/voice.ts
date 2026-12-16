@@ -534,26 +534,6 @@ export async function transcribeWithProviderChain(
 }
 
 /* ------------------------------------------------------------------ */
-/* Temporary test access without sign-in (remove before release)       */
-/* ------------------------------------------------------------------ */
-
-export function isVoiceTestRequest(request: Request, env: Env): boolean {
-    const key = env.VOICE_TEST_KEY?.trim() ?? '';
-    return key.length >= 32 && request.headers.get('X-Voice-Test-Key') === key;
-}
-
-export function getVoiceTestQuotaRoute(): Response {
-    return jsonResponse({
-        is_google_user: true,
-        token_limit: -1,
-        tokens_used: 0,
-        tokens_remaining: -1,
-        reset_period: 'monthly',
-        tokens_per_second: TOKENS_PER_SECOND,
-    });
-}
-
-/* ------------------------------------------------------------------ */
 /* GET /ai/quota                                                      */
 /* ------------------------------------------------------------------ */
 
@@ -589,37 +569,33 @@ export async function getVoiceQuotaRoute(userId: number, env: Env): Promise<Resp
 /* POST /ai/transcribe                                                */
 /* ------------------------------------------------------------------ */
 
-export async function transcribeVoiceRoute(request: Request, userId: number | null, env: Env): Promise<Response> {
+export async function transcribeVoiceRoute(request: Request, userId: number, env: Env): Promise<Response> {
     await ensureVoiceTables(env);
     const settings = await getVoiceSettings(env);
 
-    // userId is null only for the test build, which has no quota of its own.
-    let quota: ResolvedQuota | null = null;
-    if (userId !== null) {
-        const row = await env.DB
-            .prepare('SELECT id, email, password_hash, voice_token_limit, voice_tokens_used, voice_reset_period, voice_period_start FROM users WHERE id = ?')
-            .bind(userId)
-            .first<UserVoiceRow>();
+    const row = await env.DB
+        .prepare('SELECT id, email, password_hash, voice_token_limit, voice_tokens_used, voice_reset_period, voice_period_start FROM users WHERE id = ?')
+        .bind(userId)
+        .first<UserVoiceRow>();
 
-        if (!row) return errorResponse('User not found', 404);
+    if (!row) return errorResponse('User not found', 404);
 
-        quota = computeQuotaState(row, settings);
-        if (quota.needsPeriodUpdate) {
-            await env.DB
-                .prepare('UPDATE users SET voice_tokens_used = ?, voice_period_start = ? WHERE id = ?')
-                .bind(quota.tokensUsed, quota.periodStart, userId)
-                .run();
-        }
+    const quota = computeQuotaState(row, settings);
+    if (quota.needsPeriodUpdate) {
+        await env.DB
+            .prepare('UPDATE users SET voice_tokens_used = ?, voice_period_start = ? WHERE id = ?')
+            .bind(quota.tokensUsed, quota.periodStart, userId)
+            .run();
+    }
 
-        if (!quota.isGoogleUser) {
-            return jsonResponse(
-                {
-                    error: "AI yozish faqat Google hisobi bilan kirgan foydalanuvchilar uchun mavjud",
-                    code: 'google_account_required',
-                },
-                403
-            );
-        }
+    if (!quota.isGoogleUser) {
+        return jsonResponse(
+            {
+                error: "AI yozish faqat Google hisobi bilan kirgan foydalanuvchilar uchun mavjud",
+                code: 'google_account_required',
+            },
+            403
+        );
     }
 
     let body: any;
@@ -667,7 +643,7 @@ export async function transcribeVoiceRoute(request: Request, userId: number | nu
 
     // Reserve before calling the provider, in one statement, so parallel
     // requests cannot spend the same allowance twice.
-    if (quota) {
+    {
         const reserved = await env.DB
             .prepare(
                 'UPDATE users SET voice_tokens_used = voice_tokens_used + ? WHERE id = ? AND (voice_token_limit < 0 OR voice_tokens_used + ? <= voice_token_limit)'
@@ -704,25 +680,13 @@ export async function transcribeVoiceRoute(request: Request, userId: number | nu
         );
     } catch (err) {
         console.error('STT failed', err instanceof Error ? err.message : String(err));
-        if (quota) {
+        {
             await env.DB
                 .prepare('UPDATE users SET voice_tokens_used = MAX(0, voice_tokens_used - ?) WHERE id = ?')
                 .bind(neededTokens, userId)
                 .run();
         }
         return jsonResponse({ error: 'Speech recognition is unavailable', code: 'stt_unavailable' }, 502);
-    }
-
-    if (!quota) {
-        return jsonResponse({
-            text: result.text,
-            tokens_charged: 0,
-            tokens_used: 0,
-            tokens_remaining: -1,
-            token_limit: -1,
-            provider: result.provider,
-            app_lang: appLang,
-        });
     }
 
     const newUsed = quota.tokensUsed + neededTokens;

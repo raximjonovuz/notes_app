@@ -63,17 +63,6 @@ android {
         versionCode = 13
 
         versionName = "1.3.0"
-        // TEMPORARY: lets a local test build use AI writing without Google
-        // sign-in. Empty unless local.properties has voiceTestKey.
-        val localProperties = Properties().apply {
-            val file = rootProject.file("local.properties")
-            if (file.exists()) file.inputStream().use { load(it) }
-        }
-        // Never goes into a store bundle (bundleRelease).
-        val buildingBundle = gradle.startParameter.taskNames.any { it.contains("bundle", ignoreCase = true) }
-        val voiceTestKey = if (buildingBundle) "" else localProperties.getProperty("voiceTestKey", "")
-        buildConfigField("String", "VOICE_TEST_KEY", "\"$voiceTestKey\"")
-        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
     // C5 — release signing config is wired up only when keystore.properties
