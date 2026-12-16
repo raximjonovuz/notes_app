@@ -310,5 +310,10 @@ class NotesSyncRepositoryTest {
             val idx = rows.indexOfFirst { it.id == localId }
             if (idx >= 0) rows[idx] = rows[idx].copy(content = newContent)
         }
+        override fun getReminderNotes(userId: Int): Flow<List<NoteEntity>> = MutableStateFlow(emptyList())
+        override fun searchReminderNotes(query: String, userId: Int): Flow<List<NoteEntity>> = MutableStateFlow(emptyList())
+        override fun getReminderCount(userId: Int): Flow<Int> = MutableStateFlow(0)
+        override suspend fun getNotesWithActiveReminders(): List<NoteEntity> = emptyList()
+        override suspend fun updateReminder(id: Long, reminderAt: Long?, reminderRepeat: String, reminderAlertMode: String) {}
     }
 }

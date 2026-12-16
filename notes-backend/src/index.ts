@@ -2,8 +2,16 @@ import { Env } from './types';
 import { corsHeaders, errorResponse, getUserId } from './utils';
 import { googleAuthRoute, loginRoute, logoutRoute, meRoute, registerRoute } from './routes/auth';
 import { deleteNote, getNote, listNotes, upsertNote, runRetention } from './routes/notes';
-import { deleteFile, handleUpload, serveFile } from './routes/upload';
+import { cleanupOrphanAudios, deleteFile, handleAudioUpload, handleUpload, serveFile } from './routes/upload';
 import { adminDashboardRoute, recordSessionRoute, runTelemetryRetention } from './routes/telemetry';
+import {
+    adminUpdateUserVoiceLimitRoute,
+    adminUpdateVoiceSettingsRoute,
+    getVoiceQuotaRoute,
+    getVoiceTestQuotaRoute,
+    isVoiceTestRequest,
+    transcribeVoiceRoute,
+} from './routes/voice';
 
 export default {
     async fetch(
@@ -47,9 +55,16 @@ export default {
                 return recordSessionRoute(request, env);
             }
 
-            // Admin dashboard API (authenticates via X-Admin-Key or Admin Bearer JWT)
+            // Admin dashboard & settings API (authenticates via X-Admin-Key or Admin Bearer JWT)
             if (path === '/admin/dashboard' && method === 'GET') {
                 return adminDashboardRoute(request, env);
+            }
+            if (path === '/admin/voice-settings' && method === 'PATCH') {
+                return adminUpdateVoiceSettingsRoute(request, env);
+            }
+            const adminUserVoiceMatch = path.match(/^\/admin\/users\/(\d+)\/voice-limit$/);
+            if (adminUserVoiceMatch && method === 'PATCH') {
+                return adminUpdateUserVoiceLimitRoute(request, env, Number(adminUserVoiceMatch[1]));
             }
 
             // If not an API request, let Cloudflare Workers Static Assets serve it (Web App SPA)
@@ -59,7 +74,8 @@ export default {
                 path.startsWith('/upload') ||
                 path.startsWith('/files') ||
                 path.startsWith('/telemetry') ||
-                path === '/admin/dashboard';
+                path.startsWith('/ai') ||
+                path.startsWith('/admin/');
             if (!isApiRequest && env.ASSETS) {
                 return env.ASSETS.fetch(request);
             }
@@ -69,6 +85,14 @@ export default {
                 return new Response('Notes Backend API — v5.3', {
                     headers: { 'Content-Type': 'text/plain', ...corsHeaders() },
                 });
+            }
+
+            // Temporary: the developer's test build may use AI writing as a guest.
+            if (path.startsWith('/ai/') && isVoiceTestRequest(request, env)) {
+                if (path === '/ai/quota' && method === 'GET') return getVoiceTestQuotaRoute();
+                if (path === '/ai/transcribe' && method === 'POST') {
+                    return transcribeVoiceRoute(request, null, env);
+                }
             }
 
             // Authenticated routes — bearer token required.
@@ -101,6 +125,15 @@ export default {
             }
             if (path === '/upload' && method === 'POST') {
                 return handleUpload(request, env, userId);
+            }
+            if (path === '/upload/audio' && method === 'POST') {
+                return handleAudioUpload(request, env, userId);
+            }
+            if (path === '/ai/quota' && method === 'GET') {
+                return getVoiceQuotaRoute(userId, env);
+            }
+            if (path === '/ai/transcribe' && method === 'POST') {
+                return transcribeVoiceRoute(request, userId, env);
             }
             if (path.startsWith('/files/') && method === 'GET') {
                 return serveFile(path, userId, env);
@@ -139,6 +172,7 @@ export default {
         ctx.waitUntil((async () => {
             await runRetention(env);
             await runTelemetryRetention(env);
+            await cleanupOrphanAudios(env);
             // disabled: images.note_id is never populated; re-enable after binding
         })());
     },

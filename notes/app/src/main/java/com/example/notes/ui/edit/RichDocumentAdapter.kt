@@ -132,6 +132,9 @@ object RichDocumentAdapter {
                 is ContentBlock.ImageBlock -> {
                     v3Blocks += V3Block.Image(uri = b.uri)
                 }
+                is ContentBlock.AudioBlock -> {
+                    v3Blocks += V3Block.Audio(uri = b.uri, durationMs = b.durationMs)
+                }
                 is ContentBlock.TextBlock -> {
                     val rawText = b.text
                     val lines = rawText.split('\n')
@@ -240,6 +243,9 @@ object RichDocumentAdapter {
             when (b) {
                 is V3Block.Image -> {
                     out += ContentBlock.ImageBlock(uri = b.uri)
+                }
+                is V3Block.Audio -> {
+                    out += ContentBlock.AudioBlock(uri = b.uri, durationMs = b.durationMs)
                 }
                 is V3Block.Text -> {
                     val rawText = b.text

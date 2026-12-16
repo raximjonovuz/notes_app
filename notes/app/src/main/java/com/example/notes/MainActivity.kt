@@ -95,13 +95,22 @@ private object Routes {
     const val FAVORITES = "favorites"
     const val REMINDERS = "reminders"
     const val TRASH = "trash"
-    const val NOTE_EDIT = "note_edit/{noteId}?checklist={checklist}&imageUri={imageUri}"
+    const val NOTE_EDIT = "note_edit/{noteId}?checklist={checklist}&imageUri={imageUri}&audioPath={audioPath}&audioDur={audioDur}&voiceText={voiceText}"
     const val SETTINGS = "settings"
     const val LOGIN = "login"
-    fun noteEdit(noteId: Long?, isChecklist: Boolean = false, imageUri: String? = null): String {
+    fun noteEdit(
+        noteId: Long?,
+        isChecklist: Boolean = false,
+        imageUri: String? = null,
+        audioPath: String? = null,
+        audioDurationMs: Long = 0L,
+        voiceText: String? = null
+    ): String {
         val id = noteId ?: 0L
         val encodedImage = if (!imageUri.isNullOrBlank()) java.net.URLEncoder.encode(imageUri, "UTF-8") else ""
-        return "note_edit/$id?checklist=$isChecklist&imageUri=$encodedImage"
+        val encodedAudio = if (!audioPath.isNullOrBlank()) java.net.URLEncoder.encode(audioPath, "UTF-8") else ""
+        val encodedVoiceText = if (!voiceText.isNullOrBlank()) java.net.URLEncoder.encode(voiceText, "UTF-8") else ""
+        return "note_edit/$id?checklist=$isChecklist&imageUri=$encodedImage&audioPath=$encodedAudio&audioDur=$audioDurationMs&voiceText=$encodedVoiceText"
     }
 }
 
@@ -602,6 +611,15 @@ private fun AppNavHost(
                 onAddNoteWithImage = { uri ->
                     navController.navigate(Routes.noteEdit(null, imageUri = uri))
                 },
+                onAddNoteWithVoiceAudio = { path, dur ->
+                    navController.navigate(Routes.noteEdit(null, audioPath = path, audioDurationMs = dur))
+                },
+                onAddNoteWithVoiceText = { text ->
+                    navController.navigate(Routes.noteEdit(null, voiceText = text))
+                },
+                onRequireSignIn = {
+                    navController.navigate(Routes.LOGIN)
+                },
                 onNoteClick = { noteId ->
                     navController.navigate(Routes.noteEdit(noteId))
                 },
@@ -631,6 +649,15 @@ private fun AppNavHost(
                 onAddNoteWithImage = { uri ->
                     navController.navigate(Routes.noteEdit(null, imageUri = uri))
                 },
+                onAddNoteWithVoiceAudio = { path, dur ->
+                    navController.navigate(Routes.noteEdit(null, audioPath = path, audioDurationMs = dur))
+                },
+                onAddNoteWithVoiceText = { text ->
+                    navController.navigate(Routes.noteEdit(null, voiceText = text))
+                },
+                onRequireSignIn = {
+                    navController.navigate(Routes.LOGIN)
+                },
                 onNoteClick = { noteId ->
                     navController.navigate(Routes.noteEdit(noteId))
                 },
@@ -659,6 +686,15 @@ private fun AppNavHost(
                 },
                 onAddNoteWithImage = { uri ->
                     navController.navigate(Routes.noteEdit(null, imageUri = uri))
+                },
+                onAddNoteWithVoiceAudio = { path, dur ->
+                    navController.navigate(Routes.noteEdit(null, audioPath = path, audioDurationMs = dur))
+                },
+                onAddNoteWithVoiceText = { text ->
+                    navController.navigate(Routes.noteEdit(null, voiceText = text))
+                },
+                onRequireSignIn = {
+                    navController.navigate(Routes.LOGIN)
                 },
                 onNoteClick = { noteId ->
                     navController.navigate(Routes.noteEdit(noteId))
@@ -705,6 +741,20 @@ private fun AppNavHost(
                     defaultValue = false
                 },
                 navArgument("imageUri") {
+                    type = NavType.StringType
+                    nullable = true
+                    defaultValue = null
+                },
+                navArgument("audioPath") {
+                    type = NavType.StringType
+                    nullable = true
+                    defaultValue = null
+                },
+                navArgument("audioDur") {
+                    type = NavType.LongType
+                    defaultValue = 0L
+                },
+                navArgument("voiceText") {
                     type = NavType.StringType
                     nullable = true
                     defaultValue = null
@@ -793,11 +843,36 @@ private fun AppNavHost(
                 }
             } else null
 
+            val rawAudioPath = backStackEntry.arguments?.getString("audioPath")?.takeIf { it.isNotBlank() }
+            val audioPath = if (rawAudioPath != null) {
+                try {
+                    java.net.URLDecoder.decode(rawAudioPath, "UTF-8")
+                } catch (_: Exception) {
+                    rawAudioPath
+                }
+            } else null
+            val audioDurationMs = backStackEntry.arguments?.getLong("audioDur") ?: 0L
+
+            val rawVoiceText = backStackEntry.arguments?.getString("voiceText")?.takeIf { it.isNotBlank() }
+            val voiceText = if (rawVoiceText != null) {
+                try {
+                    java.net.URLDecoder.decode(rawVoiceText, "UTF-8")
+                } catch (_: Exception) {
+                    rawVoiceText
+                }
+            } else null
+
             NoteEditScreen(
                 noteId = noteId,
                 viewModel = noteEditViewModel,
                 startAsChecklist = isChecklist,
                 initialImageUri = imageUri,
+                initialAudioPath = audioPath,
+                initialAudioDurationMs = audioDurationMs,
+                initialVoiceText = voiceText,
+                onRequireSignIn = {
+                    navController.navigate(Routes.LOGIN)
+                },
                 onBack = {
                     navController.popBackStack()
                 }
@@ -828,13 +903,14 @@ private fun AppNavHost(
             // the back arrow and replace the stack with the notes list on
             // successful auth. From Settings we just pop back so the user
             // returns to the account manager.
-            val cameFromSettings =
+            val canPopBack =
                 entry.savedStateHandle.contains("from_settings") ||
-                    navController.previousBackStackEntry?.destination?.route == Routes.SETTINGS
+                    (navController.previousBackStackEntry != null &&
+                        navController.previousBackStackEntry?.destination?.route != Routes.SPLASH)
             LoginScreen(
-                isEntryPoint = !cameFromSettings,
+                isEntryPoint = !canPopBack,
                 onAuthenticated = {
-                    if (cameFromSettings) {
+                    if (canPopBack) {
                         navController.popBackStack()
                     } else {
                         navController.navigate(Routes.NOTES_LIST) {

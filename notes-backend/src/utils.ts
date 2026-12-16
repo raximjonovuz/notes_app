@@ -65,7 +65,7 @@ export function getClientIp(request: Request): string {
 export function corsHeaders(): Record<string, string> {
     return {
         'Access-Control-Allow-Origin': '*',
-        'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
+        'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS',
         'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Admin-Key, Idempotency-Key',
         'Access-Control-Max-Age': '86400',
     };

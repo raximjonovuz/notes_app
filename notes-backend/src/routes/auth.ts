@@ -3,6 +3,7 @@ import { errorResponse, getClientIp, jsonResponse } from '../utils';
 import { generateToken, hashPassword, verifyPassword } from '../auth';
 import { CACHE_TTL, cacheDel, cacheGet, cacheSet, meKey } from '../cache';
 import { checkRateLimit } from '../rate_limit';
+import { ensureVoiceTables, getVoiceSettings } from './voice';
 
 /* ------------------------------------------------------------------ */
 /* Rate-limit and password-auth gate helpers                          */
@@ -271,12 +272,22 @@ export async function googleAuthRoute(request: Request, env: Env): Promise<Respo
     if (existing) {
         user = existing;
     } else {
+        await ensureVoiceTables(env);
+        const voiceSettings = await getVoiceSettings(env);
         const inserted = await env.DB
             .prepare(
-                'INSERT INTO users (email, password_hash, created_at) VALUES (?, ?, ?) RETURNING id, email, created_at, token_version'
+                'INSERT INTO users (email, password_hash, created_at, voice_token_limit, voice_tokens_used, voice_reset_period, voice_period_start) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id, email, created_at, token_version'
             )
             // password_hash is NOT NULL but unused for OAuth accounts.
-            .bind(email, '!google-oauth', nowMs)
+            .bind(
+                email,
+                '!google-oauth',
+                nowMs,
+                voiceSettings.default_google_voice_tokens,
+                0,
+                voiceSettings.default_voice_reset_period,
+                nowMs
+            )
             .first<{ id: number; email: string; created_at: number; token_version: number }>();
         if (!inserted) {
             return errorResponse('Failed to create user from Google account', 500);

@@ -74,4 +74,12 @@
 -keep class com.example.notes.data.remote.NotesListResponse { *; }
 -keep class com.example.notes.data.remote.UpsertNoteResponse { *; }
 -keep class com.example.notes.data.remote.UploadResponse { *; }
+-keep class com.example.notes.data.remote.VoiceQuotaResponse { *; }
+-keep class com.example.notes.data.remote.VoiceTranscribeResponse { *; }
+-keep class com.example.notes.data.remote.AudioUploadResponse { *; }
+-keep class com.example.notes.ui.edit.RichDocumentV3 { *; }
+-keep class com.example.notes.ui.edit.V3Block** { *; }
+-keep class com.example.notes.ui.edit.ParagraphRun { *; }
+-keep class com.example.notes.ui.edit.CharSpan { *; }
+-keep class com.example.notes.ui.edit.StyleRange { *; }
 -keep class com.example.notes.data.local.AuthStore$Session { *; }

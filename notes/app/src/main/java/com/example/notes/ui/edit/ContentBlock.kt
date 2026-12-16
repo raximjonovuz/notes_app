@@ -94,6 +94,12 @@ sealed class ContentBlock {
         override val id: String = UUID.randomUUID().toString(),
         val uri: String
     ) : ContentBlock()
+
+    data class AudioBlock(
+        override val id: String = UUID.randomUUID().toString(),
+        val uri: String,
+        val durationMs: Long = 0L
+    ) : ContentBlock()
 }
 
 /* -----------------------------------------------------------------------
@@ -412,6 +418,13 @@ private data class JsonBlockImage(
     val uri: String
 )
 
+@Serializable
+private data class JsonBlockAudio(
+    val t: String = "audio",
+    val uri: String,
+    val durationMs: Long = 0L
+)
+
 private val v2Json: Json = Json {
     // V2 format only has known fields; if a newer build adds one we
     // don't want an older build to crash, we want a silent skip.
@@ -443,6 +456,12 @@ private fun serializeBlocksToJsonV2(blocks: List<ContentBlock>): String {
                     v2Json.encodeToJsonElement(
                         JsonBlockImage.serializer(),
                         JsonBlockImage(uri = b.uri)
+                    )
+                )
+                is ContentBlock.AudioBlock -> add(
+                    v2Json.encodeToJsonElement(
+                        JsonBlockAudio.serializer(),
+                        JsonBlockAudio(uri = b.uri, durationMs = b.durationMs)
                     )
                 )
             }
@@ -490,6 +509,13 @@ private fun parseBlocksFromJsonV2(raw: String): List<ContentBlock> {
                     val uri = obj["uri"]?.jsonPrimitive?.contentOrNull.orEmpty()
                     if (uri.isNotEmpty()) {
                         out += ContentBlock.ImageBlock(uri = uri)
+                    }
+                }
+                "audio" -> {
+                    val uri = obj["uri"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                    val durationMs = obj["durationMs"]?.jsonPrimitive?.contentOrNull?.toLongOrNull() ?: 0L
+                    if (uri.isNotEmpty()) {
+                        out += ContentBlock.AudioBlock(uri = uri, durationMs = durationMs)
                     }
                 }
                 else -> {

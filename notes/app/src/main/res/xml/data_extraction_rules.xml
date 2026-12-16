@@ -24,11 +24,13 @@
         <exclude domain="sharedpref" path="auth_prefs_secure.xml"/>
         <exclude domain="sharedpref" path="sync_prefs.xml"/>
         <exclude domain="file" path="images"/>
+        <exclude domain="file" path="audios"/>
     </cloud-backup>
     <device-transfer>
         <exclude domain="sharedpref" path="auth_prefs.xml"/>
         <exclude domain="sharedpref" path="auth_prefs_secure.xml"/>
         <exclude domain="sharedpref" path="sync_prefs.xml"/>
         <exclude domain="file" path="images"/>
+        <exclude domain="file" path="audios"/>
     </device-transfer>
 </data-extraction-rules>

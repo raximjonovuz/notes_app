@@ -6,6 +6,7 @@ import {
   setStoredUser,
   clearAuthSession,
   updateLastActive,
+  setUnsyncedNote,
 } from './storage';
 
 export { getStoredToken, setStoredToken, getStoredUser, setStoredUser };
@@ -76,6 +77,14 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   return res.json() as Promise<T>;
 }
 
+export async function fetchProtectedMedia(url: string): Promise<Blob> {
+  const token = getStoredToken();
+  const sameService = url.includes('/files/');
+  const res = await fetch(url, sameService && token ? { headers: { Authorization: `Bearer ${token}` } } : {});
+  if (!res.ok) throw new Error(`Media ${res.status}`);
+  return res.blob();
+}
+
 export const api = {
   // Google Auth (Mobile 1:1)
   async loginGoogle(idToken: string): Promise<{ token: string; user: User }> {
@@ -109,47 +118,62 @@ export const api = {
   },
 
   // Notes
-  async getNotes(since?: number): Promise<{
-    notes: Note[];
-    sync_cursor: number;
-    sync_timestamp: number;
-    has_more: boolean;
-  }> {
-    const url = since !== undefined ? `/notes?since=${since}` : '/notes';
-    return request(url);
+  async getNotes(): Promise<{ notes: Note[] }> {
+    const notes: Note[] = [];
+    for (let offset = 0; ; offset = notes.length) {
+      const page = await request<{ notes: Note[]; has_more: boolean }>(
+        offset === 0 ? '/notes' : `/notes?offset=${offset}`
+      );
+      notes.push(...page.notes);
+      if (!page.has_more || page.notes.length === 0) return { notes };
+    }
   },
 
   async saveNote(note: Partial<Note> & { id: string }): Promise<{ note: Note }> {
     const now = Date.now();
-    return request('/notes', {
-      method: 'POST',
-      body: JSON.stringify({
-        id: note.id,
-        title: note.title || '',
-        content: note.content || '',
-        is_favorite: note.is_favorite ? 1 : 0,
-        is_trashed: note.is_trashed ? 1 : 0,
-        background_color: note.background_color ?? 0,
-        background_color_key: note.background_color_key || 'default',
-        updated_at: note.updated_at || now,
-        created_at: note.created_at || now,
-      }),
-    });
+    const payload = {
+      id: note.id,
+      title: note.title || '',
+      content: note.content || '',
+      is_favorite: note.is_favorite ? 1 : 0,
+      is_trashed: note.is_trashed ? 1 : 0,
+      background_color: note.background_color ?? 0,
+      background_color_key: note.background_color_key || 'default',
+      updated_at: note.updated_at || now,
+      created_at: note.created_at || now,
+    };
+    try {
+      const saved = await request<{ note: Note }>('/notes', { method: 'POST', body: JSON.stringify(payload) });
+      setUnsyncedNote(payload.id, null);
+      return saved;
+    } catch (e) {
+      setUnsyncedNote(payload.id, payload as Note);
+      throw e;
+    }
   },
 
   async deleteNote(id: string): Promise<{ deleted: string; change_id: number }> {
+    setUnsyncedNote(id, null);
     return request(`/notes/${id}`, {
       method: 'DELETE',
     });
   },
 
-  // File Upload
+  // File Upload (the server expects base64 inside JSON)
   async uploadFile(file: File): Promise<{ r2_key: string; url: string }> {
-    const formData = new FormData();
-    formData.append('file', file);
+    const dataUrl = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result as string);
+      reader.onerror = () => reject(reader.error);
+      reader.readAsDataURL(file);
+    });
     return request('/upload', {
       method: 'POST',
-      body: formData,
+      body: JSON.stringify({
+        filename: file.name,
+        content_type: file.type,
+        data: dataUrl.slice(dataUrl.indexOf(',') + 1),
+      }),
     });
   },
 
@@ -211,6 +235,77 @@ export const api = {
       const error = new Error(msg) as Error & { status?: number };
       error.status = res.status;
       throw error;
+    }
+    return res.json();
+  },
+
+  async updateUserVoiceLimit(
+    userId: number,
+    payload: {
+      voice_token_limit: number;
+      voice_reset_period: 'daily' | 'monthly' | 'lifetime';
+      reset_used?: boolean;
+    },
+    adminKey?: string
+  ): Promise<any> {
+    const token = getStoredToken();
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+    };
+    if (token) headers['Authorization'] = `Bearer ${token}`;
+    if (adminKey && adminKey.trim()) headers['X-Admin-Key'] = adminKey.trim();
+
+    const fullUrl = API_BASE
+      ? `${API_BASE}/admin/users/${userId}/voice-limit`
+      : `/admin/users/${userId}/voice-limit`;
+    const res = await fetch(fullUrl, {
+      method: 'PATCH',
+      headers,
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) {
+      let msg = `So'rov xatosi (${res.status})`;
+      try {
+        const err = await res.json();
+        if (err?.error) msg = err.error;
+      } catch {
+        // ignore
+      }
+      throw new Error(msg);
+    }
+    return res.json();
+  },
+
+  async updateVoiceSettings(
+    payload: {
+      default_google_voice_tokens: number;
+      default_voice_reset_period: 'daily' | 'monthly' | 'lifetime';
+      stt_provider: 'voicelab' | 'voicelab_with_fallback' | 'free_ai';
+    },
+    adminKey?: string
+  ): Promise<any> {
+    const token = getStoredToken();
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+    };
+    if (token) headers['Authorization'] = `Bearer ${token}`;
+    if (adminKey && adminKey.trim()) headers['X-Admin-Key'] = adminKey.trim();
+
+    const fullUrl = API_BASE ? `${API_BASE}/admin/voice-settings` : `/admin/voice-settings`;
+    const res = await fetch(fullUrl, {
+      method: 'PATCH',
+      headers,
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) {
+      let msg = `So'rov xatosi (${res.status})`;
+      try {
+        const err = await res.json();
+        if (err?.error) msg = err.error;
+      } catch {
+        // ignore
+      }
+      throw new Error(msg);
     }
     return res.json();
   },

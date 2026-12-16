@@ -655,4 +655,25 @@ class RichDocumentV3Test {
         // Must still have exactly 2 items, NOT 3!
         assertEquals("Debounce must block duplicate split call within 3ms", 2, items.size)
     }
+
+    @Test
+    fun `audio block serializes and roundtrips through v3 and legacy adapter`() {
+        val legacyBlocks = listOf(
+            ContentBlock.TextBlock(text = "Meeting voice note"),
+            ContentBlock.AudioBlock(
+                uri = "https://notes.raximjonov.uz/files/audios/1/abc/voice.m4a",
+                durationMs = 14500L
+            )
+        )
+
+        val serialized = serializeBlocksToContent(legacyBlocks)
+        assertTrue(serialized.contains("\"t\":\"audio\"") || serialized.contains("\"t\": \"audio\""))
+        assertTrue(serialized.contains("14500"))
+
+        val parsed = parseBlocksFromContent(serialized)
+        assertEquals(2, parsed.size)
+        val audio = parsed[1] as ContentBlock.AudioBlock
+        assertEquals("https://notes.raximjonov.uz/files/audios/1/abc/voice.m4a", audio.uri)
+        assertEquals(14500L, audio.durationMs)
+    }
 }

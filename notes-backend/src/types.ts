@@ -69,4 +69,17 @@ export interface Env {
     ADMIN_EMAILS?: string;
     /** Optional admin secret key checked via X-Admin-Key header. */
     ADMIN_SECRET?: string;
+
+    /** Cloudflare Workers AI binding for free Whisper fallback. */
+    AI?: {
+        run(model: string, input: Record<string, any>): Promise<any>;
+    };
+    /** VoiceLab REST API key (`npx wrangler secret put VOICELAB_API_KEY`). */
+    VOICELAB_API_KEY?: string;
+    /** Temporary: a test build sending this key may use AI writing without signing in. */
+    VOICE_TEST_KEY?: string;
+    /** Optional override for VoiceLab STT endpoint URL. */
+    VOICELAB_STT_URL?: string;
+    /** Optional Gemini API key for multimodal audio transcription fallback. */
+    GEMINI_API_KEY?: string;
 }

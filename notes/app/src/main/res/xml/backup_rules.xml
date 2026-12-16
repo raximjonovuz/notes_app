@@ -30,4 +30,5 @@
     <exclude domain="sharedpref" path="auth_prefs_secure.xml"/>
     <exclude domain="sharedpref" path="sync_prefs.xml"/>
     <exclude domain="file" path="images"/>
+    <exclude domain="file" path="audios"/>
 </full-backup-content>

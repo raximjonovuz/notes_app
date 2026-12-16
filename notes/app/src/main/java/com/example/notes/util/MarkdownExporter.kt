@@ -43,6 +43,9 @@ object MarkdownExporter {
                 is ContentBlock.ImageBlock -> {
                     sb.append("![](").append(block.uri).append(")\n\n")
                 }
+                is ContentBlock.AudioBlock -> {
+                    sb.append("[Audio](").append(block.uri).append(")\n\n")
+                }
             }
         }
         return sb.toString().trimEnd()

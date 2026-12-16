@@ -22,6 +22,9 @@ import {
   TrendingUp,
   CheckCircle2,
   AlertCircle,
+  Mic,
+  Sparkles,
+  X,
 } from 'lucide-react';
 import { api } from '../services/api';
 import { getStoredAdminKey, setStoredAdminKey } from '../services/telemetry';
@@ -100,6 +103,19 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onBackToApp }) =
   const [deviceAuthFilter, setDeviceAuthFilter] = useState<'all' | 'registered' | 'anonymous'>('all');
   const [devicePlatformFilter, setDevicePlatformFilter] = useState<'all' | 'android' | 'web'>('all');
 
+  // Voice AI Token & STT Settings state
+  const [defaultVoiceTokens, setDefaultVoiceTokens] = useState<string>('3000');
+  const [defaultResetPeriod, setDefaultResetPeriod] = useState<'daily' | 'monthly' | 'lifetime'>('monthly');
+  const [sttProvider, setSttProvider] = useState<'voicelab' | 'voicelab_with_fallback' | 'free_ai'>('voicelab_with_fallback');
+  const [savingGlobalVoice, setSavingGlobalVoice] = useState<boolean>(false);
+  const [voiceToast, setVoiceToast] = useState<string | null>(null);
+
+  const [editingVoiceUser, setEditingVoiceUser] = useState<any | null>(null);
+  const [userLimitInput, setUserLimitInput] = useState<string>('3000');
+  const [userPeriodInput, setUserPeriodInput] = useState<'daily' | 'monthly' | 'lifetime'>('monthly');
+  const [userResetUsed, setUserResetUsed] = useState<boolean>(false);
+  const [savingUserLimit, setSavingUserLimit] = useState<boolean>(false);
+
   const fetchDashboard = useCallback(
     async (selectedDays: number, keyOverride?: string) => {
       setLoading(true);
@@ -108,6 +124,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onBackToApp }) =
         const keyToUse = keyOverride !== undefined ? keyOverride : adminKey;
         const res = await api.getAdminDashboard(selectedDays, keyToUse);
         setData(res);
+        if (res?.voice_settings) {
+          setDefaultVoiceTokens(String(res.voice_settings.default_google_voice_tokens ?? 3000));
+          setDefaultResetPeriod(res.voice_settings.default_voice_reset_period || 'monthly');
+          setSttProvider(res.voice_settings.stt_provider || 'voicelab_with_fallback');
+        }
       } catch (e: any) {
         setError(e.message || "Admin ma'lumotlarini yuklashda xatolik yuz berdi");
       } finally {
@@ -1050,134 +1071,264 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onBackToApp }) =
           {/* TAB 3: REGISTERED ACCOUNTS (USERS)                               */}
           {/* ================================================================ */}
           {activeTab === 'users' && (
-            <div className="rounded-2xl bg-white dark:bg-[#202124] border border-gray-200/80 dark:border-[#3c4043] shadow-xs overflow-hidden">
-              <div className="p-4 sm:p-5 border-b border-gray-200 dark:border-[#3c4043] flex flex-wrap items-center justify-between gap-3">
-                <div>
-                  <h3 className="text-base font-bold text-gray-900 dark:text-white">
-                    Ro'yxatdan O'tgan Foydalanuvchilar ({filteredUsers.length})
-                  </h3>
-                  <p className="text-xs text-gray-500 dark:text-gray-400">
-                    Qaysi account qachon kirgan, qaysi qurilmadan va qancha vaqt foydalangan (shaxsiy qayd matnlari ko'rsatilmaydi)
-                  </p>
+            <div className="space-y-4">
+              {/* Global Voice AI Settings Card */}
+              <div className="rounded-2xl bg-white dark:bg-[#202124] border border-gray-200/80 dark:border-[#3c4043] shadow-xs p-4 sm:p-5">
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+                  <div className="flex items-center gap-2">
+                    <div className="w-8 h-8 rounded-xl bg-emerald-100 dark:bg-emerald-950/70 text-emerald-700 dark:text-emerald-300 flex items-center justify-center">
+                      <Mic className="w-4 h-4" />
+                    </div>
+                    <div>
+                      <h3 className="text-sm font-bold text-gray-900 dark:text-white">
+                        AI Yozish (VoiceLab STT) va Token Limiti Sozlamalari
+                      </h3>
+                      <p className="text-[11px] text-gray-500 dark:text-gray-400">
+                        1 soniya ovoz = 10 token (600 token = 1 daqiqa). Limit faqat Google bilan kirganlarga beriladi.
+                      </p>
+                    </div>
+                  </div>
+                  {voiceToast && (
+                    <span className="px-2.5 py-1 rounded-lg text-xs font-medium bg-emerald-50 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300">
+                      {voiceToast}
+                    </span>
+                  )}
                 </div>
 
-                <div className="relative w-full sm:w-72">
-                  <Search className="w-4 h-4 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                  <input
-                    type="text"
-                    value={userSearch}
-                    onChange={(e) => setUserSearch(e.target.value)}
-                    placeholder="Email yoki qurilma bo'yicha qidirish..."
-                    className="w-full pl-9 pr-3 py-2 text-xs rounded-xl bg-gray-100 dark:bg-[#303134] border border-transparent focus:border-[#2D6A4F] focus:outline-none"
-                  />
+                <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 items-end">
+                  <div>
+                    <label className="block text-[11px] font-semibold text-gray-500 dark:text-gray-400 mb-1">
+                      Standart Google Limiti (token)
+                    </label>
+                    <input
+                      type="number"
+                      min={-1}
+                      value={defaultVoiceTokens}
+                      onChange={(e) => setDefaultVoiceTokens(e.target.value)}
+                      className="w-full px-3 py-2 text-xs rounded-xl bg-gray-100 dark:bg-[#303134] border border-transparent focus:border-[#2D6A4F] focus:outline-none text-gray-900 dark:text-white"
+                      placeholder="3000 (-1 = cheksiz)"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-gray-500 dark:text-gray-400 mb-1">
+                      Yangilanish davri
+                    </label>
+                    <select
+                      value={defaultResetPeriod}
+                      onChange={(e) => setDefaultResetPeriod(e.target.value as any)}
+                      className="w-full px-3 py-2 text-xs rounded-xl bg-gray-100 dark:bg-[#303134] border border-transparent focus:border-[#2D6A4F] focus:outline-none text-gray-900 dark:text-white"
+                    >
+                      <option value="monthly">Oylik (Monthly)</option>
+                      <option value="daily">Kunlik (Daily)</option>
+                      <option value="lifetime">Bir martalik (Lifetime)</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-gray-500 dark:text-gray-400 mb-1">
+                      Faol STT Dvijogi
+                    </label>
+                    <select
+                      value={sttProvider}
+                      onChange={(e) => setSttProvider(e.target.value as any)}
+                      className="w-full px-3 py-2 text-xs rounded-xl bg-gray-100 dark:bg-[#303134] border border-transparent focus:border-[#2D6A4F] focus:outline-none text-gray-900 dark:text-white"
+                    >
+                      <option value="voicelab_with_fallback">VoiceLab + Bepul AI Fallback</option>
+                      <option value="voicelab">Faqat VoiceLab API</option>
+                      <option value="free_ai">Faqat Bepul AI (Whisper/Gemini)</option>
+                    </select>
+                  </div>
+                  <button
+                    disabled={savingGlobalVoice}
+                    onClick={async () => {
+                      setSavingGlobalVoice(true);
+                      setVoiceToast(null);
+                      try {
+                        const parsed = parseInt(defaultVoiceTokens, 10);
+                        await api.updateVoiceSettings(
+                          {
+                            default_google_voice_tokens: Number.isFinite(parsed) ? parsed : 3000,
+                            default_voice_reset_period: defaultResetPeriod,
+                            stt_provider: sttProvider,
+                          },
+                          adminKey
+                        );
+                        setVoiceToast('Saqlandi!');
+                        fetchDashboard(days);
+                      } catch (err: any) {
+                        setVoiceToast(err.message || 'Xatolik');
+                      } finally {
+                        setSavingGlobalVoice(false);
+                      }
+                    }}
+                    className="px-4 py-2 rounded-xl text-xs font-semibold bg-[#1B4332] hover:bg-[#2D6A4F] text-white cursor-pointer disabled:opacity-50 transition-colors"
+                  >
+                    {savingGlobalVoice ? 'Saqlanmoqda...' : 'Sozlamani saqlash'}
+                  </button>
                 </div>
               </div>
 
-              <div className="overflow-x-auto">
-                <table className="w-full text-left border-collapse text-xs sm:text-sm">
-                  <thead>
-                    <tr className="bg-gray-50 dark:bg-[#28292c] text-gray-500 dark:text-gray-400 text-xs uppercase">
-                      <th className="py-3 px-4 font-semibold">Account (Email)</th>
-                      <th className="py-3 px-4 font-semibold">Qurilmalari</th>
-                      <th className="py-3 px-4 font-semibold">Oxirgi Faollik</th>
-                      <th className="py-3 px-4 font-semibold">Jami Ishlagan Vaqti</th>
-                      <th className="py-3 px-4 font-semibold">Kirishlar</th>
-                      <th className="py-3 px-4 font-semibold">Qaydlar & Joy</th>
-                      <th className="py-3 px-4 font-semibold">Ro'yxatdan O'tgan</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-gray-100 dark:divide-[#303134]">
-                    {filteredUsers.length === 0 ? (
-                      <tr>
-                        <td colSpan={7} className="py-10 text-center text-gray-400">
-                          Foydalanuvchilar topilmadi
-                        </td>
+              <div className="rounded-2xl bg-white dark:bg-[#202124] border border-gray-200/80 dark:border-[#3c4043] shadow-xs overflow-hidden">
+                <div className="p-4 sm:p-5 border-b border-gray-200 dark:border-[#3c4043] flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h3 className="text-base font-bold text-gray-900 dark:text-white">
+                      Ro'yxatdan O'tgan Foydalanuvchilar ({filteredUsers.length})
+                    </h3>
+                    <p className="text-xs text-gray-500 dark:text-gray-400">
+                      Qaysi account qachon kirgan, qaysi qurilmadan va AI token limiti boshqaruvi (shaxsiy qaydlar ko'rsatilmaydi)
+                    </p>
+                  </div>
+
+                  <div className="relative w-full sm:w-72">
+                    <Search className="w-4 h-4 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="text"
+                      value={userSearch}
+                      onChange={(e) => setUserSearch(e.target.value)}
+                      placeholder="Email yoki qurilma bo'yicha qidirish..."
+                      className="w-full pl-9 pr-3 py-2 text-xs rounded-xl bg-gray-100 dark:bg-[#303134] border border-transparent focus:border-[#2D6A4F] focus:outline-none"
+                    />
+                  </div>
+                </div>
+
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse text-xs sm:text-sm">
+                    <thead>
+                      <tr className="bg-gray-50 dark:bg-[#28292c] text-gray-500 dark:text-gray-400 text-xs uppercase">
+                        <th className="py-3 px-4 font-semibold">Account (Email)</th>
+                        <th className="py-3 px-4 font-semibold">Qurilmalari</th>
+                        <th className="py-3 px-4 font-semibold">Oxirgi Faollik</th>
+                        <th className="py-3 px-4 font-semibold">Jami Ishlagan Vaqti</th>
+                        <th className="py-3 px-4 font-semibold">AI Token Limiti</th>
+                        <th className="py-3 px-4 font-semibold">Qaydlar & Joy</th>
+                        <th className="py-3 px-4 font-semibold">Ro'yxatdan O'tgan</th>
                       </tr>
-                    ) : (
-                      filteredUsers.map((u: any) => (
-                        <tr
-                          key={u.id}
-                          className="hover:bg-gray-50/80 dark:hover:bg-white/5 transition-colors"
-                        >
-                          <td className="py-3.5 px-4">
-                            <div className="flex items-center gap-2.5">
-                              <div className="relative">
-                                <div className="w-8 h-8 rounded-full bg-[#1B4332] text-white font-bold text-xs flex items-center justify-center">
-                                  {u.email.charAt(0).toUpperCase()}
-                                </div>
-                                {u.is_online && (
-                                  <span
-                                    className="w-2.5 h-2.5 rounded-full bg-emerald-500 ring-2 ring-white dark:ring-[#202124] absolute -bottom-0.5 -right-0.5"
-                                    title="Hozir onlayn"
-                                  />
-                                )}
-                              </div>
-                              <div>
-                                <div className="font-semibold text-gray-900 dark:text-white">
-                                  {u.email}
-                                </div>
-                                <div className="text-[11px] text-gray-400">ID: #{u.id}</div>
-                              </div>
-                            </div>
-                          </td>
-
-                          <td className="py-3.5 px-4">
-                            {(u.devices || []).length === 0 ? (
-                              <span className="text-xs text-gray-400">Telemetriya kutilmoqda</span>
-                            ) : (
-                              <div className="flex flex-wrap gap-1.5 max-w-xs">
-                                {u.devices.map((d: any) => (
-                                  <span
-                                    key={d.install_id}
-                                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[11px] font-medium bg-gray-100 dark:bg-[#303134] text-gray-800 dark:text-gray-200"
-                                    title={`${d.os_version} · Ilova: v${d.app_version} · Vaqt: ${formatDuration(d.total_duration_sec)}`}
-                                  >
-                                    {d.platform === 'android' ? (
-                                      <Smartphone className="w-3 h-3 text-emerald-600" />
-                                    ) : (
-                                      <Globe className="w-3 h-3 text-blue-500" />
-                                    )}
-                                    <span>{d.device_model}</span>
-                                  </span>
-                                ))}
-                              </div>
-                            )}
-                          </td>
-
-                          <td className="py-3.5 px-4">
-                            <div className="font-medium text-gray-900 dark:text-white">
-                              {formatRelativeTime(u.last_seen_at)}
-                            </div>
-                            <div className="text-[11px] text-gray-400">
-                              {formatDateTime(u.last_seen_at)}
-                            </div>
-                          </td>
-
-                          <td className="py-3.5 px-4 font-bold text-blue-600 dark:text-blue-400">
-                            {formatDuration(u.total_duration_sec)}
-                          </td>
-
-                          <td className="py-3.5 px-4 font-medium">
-                            {u.total_sessions} marta
-                          </td>
-
-                          <td className="py-3.5 px-4">
-                            <div className="text-xs font-medium text-gray-900 dark:text-white">
-                              {u.notes_count} ta qayd
-                            </div>
-                            <div className="text-[11px] text-gray-400">
-                              {u.images_count} rasm ({formatBytes(u.storage_bytes)})
-                            </div>
-                          </td>
-
-                          <td className="py-3.5 px-4 text-xs text-gray-500">
-                            {formatDateTime(u.created_at)}
+                    </thead>
+                    <tbody className="divide-y divide-gray-100 dark:divide-[#303134]">
+                      {filteredUsers.length === 0 ? (
+                        <tr>
+                          <td colSpan={7} className="py-10 text-center text-gray-400">
+                            Foydalanuvchilar topilmadi
                           </td>
                         </tr>
-                      ))
-                    )}
-                  </tbody>
-                </table>
+                      ) : (
+                        filteredUsers.map((u: any) => (
+                          <tr
+                            key={u.id}
+                            className="hover:bg-gray-50/80 dark:hover:bg-white/5 transition-colors"
+                          >
+                            <td className="py-3.5 px-4">
+                              <div className="flex items-center gap-2.5">
+                                <div className="relative">
+                                  <div className="w-8 h-8 rounded-full bg-[#1B4332] text-white font-bold text-xs flex items-center justify-center">
+                                    {u.email.charAt(0).toUpperCase()}
+                                  </div>
+                                  {u.is_online && (
+                                    <span
+                                      className="w-2.5 h-2.5 rounded-full bg-emerald-500 ring-2 ring-white dark:ring-[#202124] absolute -bottom-0.5 -right-0.5"
+                                      title="Hozir onlayn"
+                                    />
+                                  )}
+                                </div>
+                                <div>
+                                  <div className="font-semibold text-gray-900 dark:text-white flex items-center gap-1.5">
+                                    <span>{u.email}</span>
+                                    {u.is_google_user && (
+                                      <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-blue-50 dark:bg-blue-950/60 text-blue-600 dark:text-blue-300">
+                                        Google
+                                      </span>
+                                    )}
+                                  </div>
+                                  <div className="text-[11px] text-gray-400">ID: #{u.id} · {u.total_sessions} kirish</div>
+                                </div>
+                              </div>
+                            </td>
+
+                            <td className="py-3.5 px-4">
+                              {(u.devices || []).length === 0 ? (
+                                <span className="text-xs text-gray-400">Telemetriya kutilmoqda</span>
+                              ) : (
+                                <div className="flex flex-wrap gap-1.5 max-w-xs">
+                                  {u.devices.map((d: any) => (
+                                    <span
+                                      key={d.install_id}
+                                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[11px] font-medium bg-gray-100 dark:bg-[#303134] text-gray-800 dark:text-gray-200"
+                                      title={`${d.os_version} · Ilova: v${d.app_version} · Vaqt: ${formatDuration(d.total_duration_sec)}`}
+                                    >
+                                      {d.platform === 'android' ? (
+                                        <Smartphone className="w-3 h-3 text-emerald-600" />
+                                      ) : (
+                                        <Globe className="w-3 h-3 text-blue-500" />
+                                      )}
+                                      <span>{d.device_model}</span>
+                                    </span>
+                                  ))}
+                                </div>
+                              )}
+                            </td>
+
+                            <td className="py-3.5 px-4">
+                              <div className="font-medium text-gray-900 dark:text-white">
+                                {formatRelativeTime(u.last_seen_at)}
+                              </div>
+                              <div className="text-[11px] text-gray-400">
+                                {formatDateTime(u.last_seen_at)}
+                              </div>
+                            </td>
+
+                            <td className="py-3.5 px-4 font-bold text-blue-600 dark:text-blue-400">
+                              {formatDuration(u.total_duration_sec)}
+                            </td>
+
+                            <td className="py-3.5 px-4">
+                              {u.is_google_user ? (
+                                <div className="flex items-center gap-2">
+                                  <div>
+                                    <div className="text-xs font-semibold text-gray-900 dark:text-white flex items-center gap-1">
+                                      <Sparkles className="w-3 h-3 text-amber-500" />
+                                      <span>
+                                        {u.voice_tokens_used ?? 0} /{' '}
+                                        {u.voice_token_limit === -1 ? 'Cheksiz' : u.voice_token_limit ?? 3000}
+                                      </span>
+                                    </div>
+                                    <div className="text-[10px] text-gray-400">
+                                      {u.voice_reset_period || 'monthly'}
+                                    </div>
+                                  </div>
+                                  <button
+                                    onClick={() => {
+                                      setEditingVoiceUser(u);
+                                      setUserLimitInput(String(u.voice_token_limit ?? 3000));
+                                      setUserPeriodInput((u.voice_reset_period as any) || 'monthly');
+                                      setUserResetUsed(false);
+                                    }}
+                                    className="px-2 py-1 rounded-lg text-[11px] font-medium bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 cursor-pointer"
+                                  >
+                                    Limit
+                                  </button>
+                                </div>
+                              ) : (
+                                <span className="text-[11px] text-gray-400">Faqat Google uchun</span>
+                              )}
+                            </td>
+
+                            <td className="py-3.5 px-4">
+                              <div className="text-xs font-medium text-gray-900 dark:text-white">
+                                {u.notes_count} ta qayd
+                              </div>
+                              <div className="text-[11px] text-gray-400">
+                                {u.images_count} rasm ({formatBytes(u.storage_bytes)})
+                              </div>
+                            </td>
+
+                            <td className="py-3.5 px-4 text-xs text-gray-500">
+                              {formatDateTime(u.created_at)}
+                            </td>
+                          </tr>
+                        ))
+                      )}
+                    </tbody>
+                  </table>
+                </div>
               </div>
             </div>
           )}
@@ -1455,6 +1606,129 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onBackToApp }) =
             </span>
           </div>
         </main>
+      )}
+
+      {/* Voice Token Limit Edit Modal */}
+      {editingVoiceUser && (
+        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="w-full max-w-md rounded-2xl bg-white dark:bg-[#202124] border border-gray-200 dark:border-[#3c4043] shadow-xl p-5 space-y-4">
+            <div className="flex items-center justify-between">
+              <div>
+                <h4 className="text-sm font-bold text-gray-900 dark:text-white">
+                  AI Token Limitini Tahrirlash
+                </h4>
+                <p className="text-xs text-gray-500 dark:text-gray-400">
+                  {editingVoiceUser.email} (sarflangan: {editingVoiceUser.voice_tokens_used ?? 0} token)
+                </p>
+              </div>
+              <button
+                onClick={() => setEditingVoiceUser(null)}
+                className="p-1.5 rounded-lg hover:bg-gray-100 dark:hover:bg-[#303134] cursor-pointer"
+              >
+                <X className="w-4 h-4 text-gray-500" />
+              </button>
+            </div>
+
+            <div className="flex flex-wrap gap-1.5">
+              {[
+                { label: '0 (Bloklash)', val: '0' },
+                { label: '1 800 (3 daq)', val: '1800' },
+                { label: '3 000 (5 daq)', val: '3000' },
+                { label: '6 000 (10 daq)', val: '6000' },
+                { label: '18 000 (30 daq)', val: '18000' },
+                { label: 'Cheksiz (-1)', val: '-1' },
+              ].map((preset) => (
+                <button
+                  key={preset.val}
+                  onClick={() => setUserLimitInput(preset.val)}
+                  className={`px-2.5 py-1 rounded-lg text-[11px] font-medium cursor-pointer border ${
+                    userLimitInput === preset.val
+                      ? 'bg-[#1B4332] text-white border-[#1B4332]'
+                      : 'bg-gray-50 dark:bg-[#303134] text-gray-700 dark:text-gray-200 border-gray-200 dark:border-[#3c4043]'
+                  }`}
+                >
+                  {preset.label}
+                </button>
+              ))}
+            </div>
+
+            <div className="space-y-3">
+              <div>
+                <label className="block text-[11px] font-semibold text-gray-500 dark:text-gray-400 mb-1">
+                  Token limiti (-1 = cheksiz)
+                </label>
+                <input
+                  type="number"
+                  min={-1}
+                  value={userLimitInput}
+                  onChange={(e) => setUserLimitInput(e.target.value)}
+                  className="w-full px-3 py-2 text-xs rounded-xl bg-gray-100 dark:bg-[#303134] focus:outline-none text-gray-900 dark:text-white"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-semibold text-gray-500 dark:text-gray-400 mb-1">
+                  Yangilanish davri
+                </label>
+                <select
+                  value={userPeriodInput}
+                  onChange={(e) => setUserPeriodInput(e.target.value as any)}
+                  className="w-full px-3 py-2 text-xs rounded-xl bg-gray-100 dark:bg-[#303134] focus:outline-none text-gray-900 dark:text-white"
+                >
+                  <option value="monthly">Oylik (Monthly)</option>
+                  <option value="daily">Kunlik (Daily)</option>
+                  <option value="lifetime">Bir martalik (Lifetime)</option>
+                </select>
+              </div>
+
+              <label className="flex items-center gap-2 text-xs text-gray-700 dark:text-gray-300 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={userResetUsed}
+                  onChange={(e) => setUserResetUsed(e.target.checked)}
+                  className="rounded"
+                />
+                <span>Sarflangan tokenni 0 ga tushirish</span>
+              </label>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                onClick={() => setEditingVoiceUser(null)}
+                className="px-3.5 py-2 rounded-xl text-xs font-medium bg-gray-100 dark:bg-[#303134] text-gray-700 dark:text-gray-300 cursor-pointer"
+              >
+                Bekor qilish
+              </button>
+              <button
+                disabled={savingUserLimit}
+                onClick={async () => {
+                  setSavingUserLimit(true);
+                  try {
+                    const parsed = parseInt(userLimitInput, 10);
+                    await api.updateUserVoiceLimit(
+                      editingVoiceUser.id,
+                      {
+                        voice_token_limit: Number.isFinite(parsed) ? parsed : 3000,
+                        voice_reset_period: userPeriodInput,
+                        reset_used: userResetUsed,
+                      },
+                      adminKey
+                    );
+                    setEditingVoiceUser(null);
+                    fetchDashboard(days);
+                  } catch (err: any) {
+                    alert(err.message || 'Xatolik');
+                  } finally {
+                    setSavingUserLimit(false);
+                  }
+                }}
+                className="px-4 py-2 rounded-xl text-xs font-semibold bg-[#1B4332] hover:bg-[#2D6A4F] text-white cursor-pointer disabled:opacity-50"
+              >
+                {savingUserLimit ? 'Saqlanmoqda...' : 'Saqlash'}
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

@@ -1,4 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react';
+import { AuthImage } from './Media';
 import { CheckSquare, Palette, Pin, Image as ImageIcon, X, PenTool } from 'lucide-react';
 import { useNotes } from '../context/NotesContext';
 import { useTheme } from '../context/ThemeContext';
@@ -382,7 +383,7 @@ export const CreateNoteBar: React.FC = () => {
               <div className="flex gap-2 overflow-x-auto py-2">
                 {images.map((img, idx) => (
                   <div key={idx} className="relative group w-24 h-24 rounded-lg overflow-hidden border border-black/10 dark:border-white/10">
-                    <img src={img} alt="attachment" className="w-full h-full object-cover" />
+                    <AuthImage src={img} alt="attachment" className="w-full h-full object-cover" />
                     <button
                       type="button"
                       onClick={() => setImages((prev) => prev.filter((_, i) => i !== idx))}

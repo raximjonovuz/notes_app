@@ -1,5 +1,6 @@
 import { Env } from '../types';
 import { base64ToUint8Array, errorResponse, getBaseUrl, jsonResponse } from '../utils';
+import { detectAudioType, ensureVoiceTables } from './voice';
 
 /**
  * A8: Security boundaries and quotas for image uploads.
@@ -108,16 +109,32 @@ interface QuotaUsage {
  * user has uploaded so far.
  */
 async function readUserQuota(env: Env, userId: number): Promise<QuotaUsage> {
-    const row = await env.DB
+    const imgRow = await env.DB
         .prepare(
             'SELECT COUNT(*) AS cnt, COALESCE(SUM(size_bytes), 0) AS total ' +
             'FROM images WHERE user_id = ?'
         )
         .bind(userId)
         .first<{ cnt: number; total: number }>();
+    let audioCnt = 0;
+    let audioTotal = 0;
+    try {
+        const audioRow = await env.DB
+            .prepare(
+                'SELECT COUNT(*) AS cnt, COALESCE(SUM(size_bytes), 0) AS total ' +
+                'FROM audios WHERE user_id = ?'
+            )
+            .bind(userId)
+            .first<{ cnt: number; total: number }>();
+        audioCnt = audioRow?.cnt ?? 0;
+        audioTotal = audioRow?.total ?? 0;
+    } catch {
+        audioCnt = 0;
+        audioTotal = 0;
+    }
     return {
-        count: row?.cnt ?? 0,
-        totalBytes: row?.total ?? 0,
+        count: (imgRow?.cnt ?? 0) + audioCnt,
+        totalBytes: (imgRow?.total ?? 0) + audioTotal,
     };
 }
 
@@ -345,6 +362,88 @@ function fileHeaders(contentType: string): Record<string, string> {
 }
 
 /**
+ * POST /upload/audio
+ * Auth: required (router passes userId).
+ * Body (JSON): { filename?: string, content_type?: string, data: string (base64), duration_ms?: number }
+ * Returns: { id, url, r2_key, content_type, duration_ms, size, user_id }
+ */
+export async function handleAudioUpload(request: Request, env: Env, userId: number): Promise<Response> {
+    const tooLarge = rejectIfRequestTooLarge(request);
+    if (tooLarge) return tooLarge;
+
+    await ensureVoiceTables(env);
+
+    let body: any;
+    try {
+        body = await request.json();
+    } catch {
+        return errorResponse('Invalid JSON body', 400);
+    }
+    if (!body || typeof body !== 'object') {
+        return errorResponse('Invalid request body', 400);
+    }
+
+    const data = typeof body.data === 'string' ? body.data : '';
+    if (!data) return errorResponse('Missing field "data" (base64 encoded)', 400);
+
+    const durationMs = typeof body.duration_ms === 'number' && Number.isFinite(body.duration_ms)
+        ? Math.max(0, Math.floor(body.duration_ms))
+        : 0;
+
+    let bytes: Uint8Array;
+    try {
+        bytes = base64ToUint8Array(data);
+    } catch {
+        return errorResponse('Invalid base64 data', 400);
+    }
+
+    if (bytes.byteLength === 0 || bytes.byteLength > MAX_IMAGE_BYTES) {
+        return errorResponse(
+            `Audio too large (${bytes.byteLength} > ${MAX_IMAGE_BYTES})`,
+            413
+        );
+    }
+
+    const detected = detectAudioType(bytes);
+    if (!detected) {
+        return errorResponse('Unsupported audio format: expected M4A/MP4, WAV, OGG, WebM, or MP3', 415);
+    }
+
+    const quotaResp = await enforceUserQuota(env, userId, bytes.byteLength);
+    if (quotaResp) return quotaResp;
+
+    const rawName = typeof body.filename === 'string' && body.filename.length > 0
+        ? body.filename
+        : `voice.${detected.ext}`;
+    const safeFilename = rawName.replace(/[^\w.\-]/g, '_').slice(0, 100) || `voice.${detected.ext}`;
+
+    const id = crypto.randomUUID();
+    const r2Key = `audios/${userId}/${id}/${safeFilename}`;
+
+    await env.IMAGES.put(r2Key, bytes, {
+        httpMetadata: { contentType: detected.mime },
+    });
+    await env.DB
+        .prepare(
+            'INSERT INTO audios (id, user_id, r2_key, content_type, duration_ms, size_bytes) ' +
+            'VALUES (?, ?, ?, ?, ?, ?)'
+        )
+        .bind(id, userId, r2Key, detected.mime, durationMs, bytes.byteLength)
+        .run();
+
+    const url = `${getBaseUrl(request)}/files/${r2Key}`;
+    return jsonResponse({
+        id,
+        url,
+        r2_key: r2Key,
+        content_type: detected.mime,
+        duration_ms: durationMs,
+        size: bytes.byteLength,
+        user_id: userId,
+    });
+}
+
+/**
  * GET /files/<key>
  * V5.3 — auth required; author must be the user that originally uploaded.
  * A8 — response no longer carries CORS headers; see fileHeaders().
@@ -353,10 +452,21 @@ export async function serveFile(path: string, userId: number, env: Env): Promise
     const key = path.startsWith('/files/') ? path.substring('/files/'.length) : '';
     if (!key) return errorResponse('Missing file key', 400);
 
-    const row = await env.DB
+    let row = await env.DB
         .prepare('SELECT r2_key, content_type FROM images WHERE r2_key = ? AND user_id = ? LIMIT 1')
         .bind(key, userId)
         .first<{ r2_key: string; content_type: string }>();
+
+    if (!row && key.startsWith('audios/')) {
+        try {
+            row = await env.DB
+                .prepare('SELECT r2_key, content_type FROM audios WHERE r2_key = ? AND user_id = ? LIMIT 1')
+                .bind(key, userId)
+                .first<{ r2_key: string; content_type: string }>();
+        } catch {
+            row = null;
+        }
+    }
     if (!row) return errorResponse('File not found', 404);
 
     const obj = await env.IMAGES.get(key);
@@ -373,32 +483,27 @@ export async function serveFile(path: string, userId: number, env: Env): Promise
     return new Response(obj.body, { headers: fileHeaders(contentType) });
 }
 
-/**
- * DELETE /files/<key>
- * A8 — explicit file-deletion endpoint.
- *
- * Ownership is enforced by scoping both the row lookup and the DB
- * DELETE on (r2_key, user_id). A key that doesn't exist OR belongs
- * to another user both return 404 — same response shape as
- * `serveFile`, no existence leak across users.
- *
- * Order of operations:
- *   - R2.delete() first. If R2 fails we leave the DB row intact so
- *     the client can retry without losing state.
- *   - DB DELETE second. If it fails after R2 succeeded, the blob is
- *     orphaned in R2 but the next run of `cleanupOrphanImages` (from
- *     the scheduled handler) reclaims it.
- *
- * Returns 200 with `{ deleted: r2_key }` on success.
- */
 export async function deleteFile(path: string, userId: number, env: Env): Promise<Response> {
     const key = path.startsWith('/files/') ? path.substring('/files/'.length) : '';
     if (!key) return errorResponse('Missing file key', 400);
 
-    const row = await env.DB
+    let table: 'images' | 'audios' = 'images';
+    let row = await env.DB
         .prepare('SELECT r2_key FROM images WHERE r2_key = ? AND user_id = ? LIMIT 1')
         .bind(key, userId)
         .first<{ r2_key: string }>();
+
+    if (!row && key.startsWith('audios/')) {
+        try {
+            row = await env.DB
+                .prepare('SELECT r2_key FROM audios WHERE r2_key = ? AND user_id = ? LIMIT 1')
+                .bind(key, userId)
+                .first<{ r2_key: string }>();
+            if (row) table = 'audios';
+        } catch {
+            row = null;
+        }
+    }
     if (!row) return errorResponse('File not found', 404);
 
     try {
@@ -411,7 +516,7 @@ export async function deleteFile(path: string, userId: number, env: Env): Promis
     // above leaked a row to the wrong user, the DELETE here would
     // still refuse to remove it.
     await env.DB
-        .prepare('DELETE FROM images WHERE r2_key = ? AND user_id = ?')
+        .prepare(`DELETE FROM ${table} WHERE r2_key = ? AND user_id = ?`)
         .bind(key, userId)
         .run();
 
@@ -521,3 +626,27 @@ export async function cleanupOrphanImages(
  * This block is intentionally NOT duplicated into CHANGES.md per the
  * A8 prompt's "don't write to CHANGES.md" rule.
  * --------------------------------------------------------------------- */
+
+/**
+ * Removes recordings that no live note refers to any more (deleted block or
+ * note). The week's grace covers undo and devices that have not synced yet.
+ */
+export async function cleanupOrphanAudios(env: Env, now = Date.now()): Promise<number> {
+    await ensureVoiceTables(env);
+    const found = await env.DB
+        .prepare(
+            'SELECT a.r2_key, a.user_id FROM audios a WHERE a.created_at < ? AND NOT EXISTS (' +
+            'SELECT 1 FROM notes n WHERE n.user_id = a.user_id AND n.deleted_at IS NULL ' +
+            "AND instr(replace(n.content, '\\/', '/'), a.r2_key) > 0) LIMIT 100"
+        )
+        .bind(now - 7 * 24 * 60 * 60 * 1000)
+        .all<{ r2_key: string; user_id: number }>();
+    for (const row of found.results ?? []) {
+        await env.IMAGES.delete(row.r2_key);
+        await env.DB
+            .prepare('DELETE FROM audios WHERE r2_key = ? AND user_id = ?')
+            .bind(row.r2_key, row.user_id)
+            .run();
+    }
+    return found.results?.length ?? 0;
+}

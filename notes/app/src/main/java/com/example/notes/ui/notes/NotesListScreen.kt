@@ -195,6 +195,9 @@ fun NotesListScreen(
     onAddNote: () -> Unit,
     onAddChecklistNote: () -> Unit = onAddNote,
     onAddNoteWithImage: (String) -> Unit = { onAddNote() },
+    onAddNoteWithVoiceAudio: (String, Long) -> Unit = { _, _ -> onAddNote() },
+    onAddNoteWithVoiceText: (String) -> Unit = { onAddNote() },
+    onRequireSignIn: () -> Unit = {},
     onNoteClick: (Long) -> Unit,
     onMenuClick: () -> Unit,
     onLogout: () -> Unit = {}
@@ -246,6 +249,7 @@ fun NotesListScreen(
     var searchHistory by remember { mutableStateOf(SearchHistoryManager.getHistory(context)) }
     var lastBackPressTime by remember { mutableStateOf(0L) }
     var isFabMenuExpanded by remember { mutableStateOf(false) }
+    var showVoiceInputSheet by remember { mutableStateOf(false) }
 
     // Initial shimmer skeleton loader on entry
     var isInitialLoading by remember { mutableStateOf(true) }
@@ -856,7 +860,7 @@ fun NotesListScreen(
                         android.widget.Toast.makeText(context, s.drawingComingSoon, android.widget.Toast.LENGTH_SHORT).show()
                     },
                     onAddVoiceNote = {
-                        android.widget.Toast.makeText(context, s.voiceComingSoon, android.widget.Toast.LENGTH_SHORT).show()
+                        showVoiceInputSheet = true
                     },
                     onAddImageNote = {
                         imagePickerLauncher.launch("image/*")
@@ -864,6 +868,19 @@ fun NotesListScreen(
                 )
             }
         }
+    }
+
+    if (showVoiceInputSheet) {
+        com.example.notes.ui.voice.VoiceInputBottomSheet(
+            onDismiss = { showVoiceInputSheet = false },
+            onAudioSaved = { filePath, durationMs ->
+                onAddNoteWithVoiceAudio(filePath, durationMs)
+            },
+            onAiTextReady = { text ->
+                onAddNoteWithVoiceText(text)
+            },
+            onSignInClick = onRequireSignIn
+        )
     }
 
     longPressedNoteId?.let { id ->
@@ -2291,9 +2308,21 @@ private fun NoteCardContainer(
             ?: note.imageUris.takeIf { it.isNotBlank() && !it.contains("|||") }
             ?: extractFirstImageUriFromContent(note.content)
     }
+    val context = androidx.compose.ui.platform.LocalContext.current
     val plainExcerpt = remember(note.content) {
         val blocks = parseBlocksFromContent(note.content)
-        blocksToPlainText(blocks)
+        val plain = blocksToPlainText(blocks)
+        if (plain.isNotBlank()) {
+            plain
+        } else {
+            val audioBlock = blocks.filterIsInstance<ContentBlock.AudioBlock>().firstOrNull()
+            if (audioBlock != null) {
+                val label = LanguageManager.currentStrings(context).voiceAudioNoteTitle
+                "🎙 $label (${com.example.notes.ui.voice.formatVoiceDuration(audioBlock.durationMs)})"
+            } else {
+                ""
+            }
+        }
     }
     val checklistItems = remember(note.content) {
         val blocks = parseBlocksFromContent(note.content)

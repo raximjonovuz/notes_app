@@ -150,3 +150,28 @@ export function setPinnedIds(set: Set<string>): void {
     // ignore
   }
 }
+
+// Saves the server has not accepted yet, kept per user across reloads.
+const unsyncedKey = () => {
+  const raw = localStorage.getItem(USER_KEY);
+  return `notes_unsynced_${raw ? JSON.parse(raw).id : 'none'}`;
+};
+
+export function getUnsyncedNotes(): Record<string, Note> {
+  try {
+    return JSON.parse(localStorage.getItem(unsyncedKey()) || '{}');
+  } catch {
+    return {};
+  }
+}
+
+export function setUnsyncedNote(id: string, note: Note | null): void {
+  const all = getUnsyncedNotes();
+  if (note) all[id] = note;
+  else delete all[id];
+  try {
+    localStorage.setItem(unsyncedKey(), JSON.stringify(all));
+  } catch (e) {
+    console.warn('Failed to remember an unsaved note:', e);
+  }
+}

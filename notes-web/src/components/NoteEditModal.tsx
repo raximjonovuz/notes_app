@@ -1,10 +1,11 @@
 import React, { useState, useRef, useEffect } from 'react';
+import { AuthImage, AuthAudio } from './Media';
 import { getColorToken } from '../types/note';
 import type { Note, NoteColorKey } from '../types/note';
 import { useNotes } from '../context/NotesContext';
 import { useTheme } from '../context/ThemeContext';
 import { useLanguage } from '../context/LanguageContext';
-import { parseNoteContent, buildV3Content } from '../services/richText';
+import { parseNoteContent, updateNoteContent } from '../services/richText';
 import type { ChecklistItem } from '../services/richText';
 import { ColorPickerMenu } from './ColorPickerMenu';
 import { api } from '../services/api';
@@ -67,17 +68,21 @@ export const NoteEditModal: React.FC<NoteEditModalProps> = ({ note, onClose }) =
     // Clean up empty checklist items
     finalChecklists = finalChecklists.filter((item) => item.text.trim().length > 0);
 
-    let finalContent = content;
-    if (isChecklistMode || images.length > 0) {
-      finalContent = buildV3Content(content, finalChecklists, images);
-    }
+    const finalContent = updateNoteContent(note.content, content, finalChecklists, images);
+    const changed =
+      finalContent !== note.content ||
+      title.trim() !== note.title ||
+      colorKey !== (note.background_color_key || 'default');
 
-    await editNote(note.id, {
-      title: title.trim(),
-      content: finalContent,
-      background_color_key: colorKey,
-      colorKey,
-    });
+    // Opening and closing a note must not rewrite it.
+    if (changed) {
+      await editNote(note.id, {
+        title: title.trim(),
+        content: finalContent,
+        background_color_key: colorKey,
+        colorKey,
+      });
+    }
     onClose();
   };
 
@@ -355,7 +360,7 @@ export const NoteEditModal: React.FC<NoteEditModalProps> = ({ note, onClose }) =
             <div className="flex flex-wrap gap-2 py-1">
               {images.map((img, idx) => (
                 <div key={idx} className="relative group w-32 h-32 rounded-lg overflow-hidden border border-black/10 dark:border-white/10">
-                  <img src={img} alt="attachment" className="w-full h-full object-cover" />
+                  <AuthImage src={img} alt="attachment" className="w-full h-full object-cover" />
                   <button
                     type="button"
                     onClick={() => setImages((prev) => prev.filter((_, i) => i !== idx))}
@@ -367,6 +372,10 @@ export const NoteEditModal: React.FC<NoteEditModalProps> = ({ note, onClose }) =
               ))}
             </div>
           )}
+
+          {parsed.audios?.map((uri) => (
+            <AuthAudio key={uri} src={uri} />
+          ))}
 
           {/* Checklists or Text */}
           {isChecklistMode ? (

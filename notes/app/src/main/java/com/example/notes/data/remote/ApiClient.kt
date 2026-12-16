@@ -9,6 +9,8 @@ import com.example.notes.util.Logger
 import java.io.ByteArrayOutputStream
 import kotlin.math.max
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.Serializable
@@ -70,6 +72,16 @@ object ApiClient {
         OkHttpClient.Builder()
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(15, TimeUnit.SECONDS)
+            .writeTimeout(60, TimeUnit.SECONDS)
+            .retryOnConnectionFailure(true)
+            .build()
+    }
+
+    /** Dedicated HTTP client with longer read timeout for AI voice transcription. */
+    private val aiClient: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(90, TimeUnit.SECONDS)
             .writeTimeout(60, TimeUnit.SECONDS)
             .retryOnConnectionFailure(true)
             .build()
@@ -233,6 +245,123 @@ object ApiClient {
             put("duration_sec", durationSec)
         }
         return executePostUnit("/telemetry/session", body = body)
+    }
+
+    // ---------------------------------------------------------------
+    // Public API — voice AI & audio uploads
+    // ---------------------------------------------------------------
+
+    suspend fun getVoiceQuota(): Result<VoiceQuotaResponse> =
+        execute("/ai/quota", method = "GET", body = null, VoiceQuotaResponse.serializer())
+
+    suspend fun transcribeVoice(
+        audioFile: java.io.File,
+        durationMs: Long,
+        appLang: String
+    ): Result<VoiceTranscribeResponse> = withContext(Dispatchers.IO) {
+        val bytes = try {
+            audioFile.readBytes()
+        } catch (t: Throwable) {
+            return@withContext Result.failure(IOException("Cannot read audio file: ${t.message}"))
+        }
+        if (bytes.isEmpty()) {
+            return@withContext Result.failure(IOException("Empty audio recording"))
+        }
+        val base64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
+        val body = jsonObjectBody {
+            put("audio_base64", base64)
+            put("duration_ms", durationMs)
+            put("app_lang", appLang)
+        }
+        val request = try {
+            buildRequest("/ai/transcribe", "POST", body)
+        } catch (t: Throwable) {
+            return@withContext Result.failure(t)
+        }
+        try {
+            aiClient.newCall(request).execute().use { response ->
+                val text = response.body?.string().orEmpty()
+                if (!response.isSuccessful) {
+                    val masked = maskSensitiveFields(text)
+                    logHttpFailure("POST", "/ai/transcribe", response.code, masked)
+                    val codeTag = runCatching {
+                        json.parseToJsonElement(text)
+                            .let { (it as? kotlinx.serialization.json.JsonObject)?.get("code") }
+                            ?.let { (it as? kotlinx.serialization.json.JsonPrimitive)?.content }
+                    }.getOrNull()
+                    return@withContext Result.failure(
+                        VoiceApiException(
+                            httpCode = response.code,
+                            errorCode = codeTag,
+                            message = masked.take(200)
+                        )
+                    )
+                }
+                Result.success(json.decodeFromString(VoiceTranscribeResponse.serializer(), text))
+            }
+        } catch (t: Throwable) {
+            Logger.w(TAG, "POST /ai/transcribe threw", t)
+            Result.failure(t)
+        }
+    }
+
+    suspend fun uploadAudio(
+        uri: Uri,
+        durationMs: Long,
+        context: Context
+    ): Result<AudioUploadResponse> = audioUploadMutex.withLock {
+        uploadedAudio[uri.toString()]?.let { return@withLock Result.success(it) }
+        uploadAudioOnce(uri, durationMs, context)
+            .onSuccess { uploadedAudio[uri.toString()] = it }
+    }
+
+    private val audioUploadMutex = Mutex()
+    private val uploadedAudio = java.util.concurrent.ConcurrentHashMap<String, AudioUploadResponse>()
+
+    private suspend fun uploadAudioOnce(
+        uri: Uri,
+        durationMs: Long,
+        context: Context
+    ): Result<AudioUploadResponse> = withContext(Dispatchers.IO) {
+        val idempotencyKey = java.util.UUID.randomUUID().toString()
+        val bytes = try {
+            context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+        } catch (t: Throwable) {
+            return@withContext Result.failure(IOException("Cannot read audio URI: ${t.message}"))
+        }
+        if (bytes == null || bytes.isEmpty()) {
+            return@withContext Result.failure(IOException("Empty audio file"))
+        }
+        val base64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
+        val body = jsonObjectBody {
+            put("filename", "voice.m4a")
+            put("content_type", "audio/mp4")
+            put("duration_ms", durationMs)
+            put("data", base64)
+        }
+        executeWithIdempotencyKey(
+            path = "/upload/audio",
+            method = "POST",
+            body = body,
+            idempotencyKey = idempotencyKey,
+            serializer = AudioUploadResponse.serializer()
+        )
+    }
+
+    suspend fun downloadProtectedMedia(url: String): Result<ByteArray> = withContext(Dispatchers.IO) {
+        try {
+            val request = Request.Builder().url(url).get().build()
+            imageClient.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) {
+                    return@withContext Result.failure(IOException("HTTP ${response.code}"))
+                }
+                val bytes = response.body?.bytes()
+                    ?: return@withContext Result.failure(IOException("Empty media body"))
+                Result.success(bytes)
+            }
+        } catch (t: Throwable) {
+            Result.failure(t)
+        }
     }
 
     // ---------------------------------------------------------------
@@ -570,6 +699,8 @@ object ApiClient {
         val builder = Request.Builder().url(BASE_URL + path)
         authHeaders().forEach { (k, v) -> builder.header(k, v) }
         builder.header("Accept", "application/json")
+        val testKey = com.example.notes.BuildConfig.VOICE_TEST_KEY
+        if (testKey.isNotEmpty() && path.startsWith("/ai/")) builder.header("X-Voice-Test-Key", testKey)
         when (method) {
             "GET" -> builder.get()
             "DELETE" -> builder.delete()
@@ -862,3 +993,40 @@ data class UploadResponse(
     val content_type: String,
     val size: Int
 )
+
+@Serializable
+data class VoiceQuotaResponse(
+    val is_google_user: Boolean = false,
+    val token_limit: Int = 3000,
+    val tokens_used: Int = 0,
+    val tokens_remaining: Int = 3000,
+    val reset_period: String = "monthly",
+    val tokens_per_second: Int = 10
+)
+
+@Serializable
+data class VoiceTranscribeResponse(
+    val text: String = "",
+    val tokens_charged: Int = 0,
+    val tokens_used: Int = 0,
+    val tokens_remaining: Int = 0,
+    val token_limit: Int = 3000,
+    val provider: String = "voicelab",
+    val app_lang: String = "uz"
+)
+
+@Serializable
+data class AudioUploadResponse(
+    val id: String = "",
+    val url: String,
+    val r2_key: String,
+    val content_type: String,
+    val duration_ms: Long = 0L,
+    val size: Int = 0
+)
+
+class VoiceApiException(
+    val httpCode: Int,
+    val errorCode: String?,
+    override val message: String
+) : IOException("HTTP $httpCode: $message")

@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { AuthImage, AuthAudio } from './Media';
 import { getColorToken } from '../types/note';
 import type { Note, NoteColorKey } from '../types/note';
 import { useNotes } from '../context/NotesContext';
@@ -101,7 +102,7 @@ export const NoteCard: React.FC<NoteCardProps> = ({ note, onEdit }) => {
         {/* Attached Images */}
         {parsed.images.length > 0 && (
           <div className="mb-2 sm:mb-3 rounded-md overflow-hidden border border-black/5 dark:border-white/5">
-            <img
+            <AuthImage
               src={parsed.images[0]}
               alt="attachment"
               className="w-full max-h-36 sm:max-h-48 object-cover"
@@ -109,6 +110,10 @@ export const NoteCard: React.FC<NoteCardProps> = ({ note, onEdit }) => {
             />
           </div>
         )}
+
+        {parsed.audios?.map((uri) => (
+          <div key={uri} className="mb-2"><AuthAudio src={uri} /></div>
+        ))}
 
         {/* Note Body Text */}
         {parsed.displayText && (

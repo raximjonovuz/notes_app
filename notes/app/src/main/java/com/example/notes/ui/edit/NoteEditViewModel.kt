@@ -697,8 +697,10 @@ class NoteEditViewModel(
 
     fun addEmptyTextBlockAtEnd() {
         val current = _state.value
+        val last = current.blocks.lastOrNull()
         if (current.blocks.isEmpty() ||
-            current.blocks.lastOrNull() is ContentBlock.ImageBlock
+            last is ContentBlock.ImageBlock ||
+            last is ContentBlock.AudioBlock
         ) {
             val newBlocks = current.blocks + ContentBlock.TextBlock()
             _state.value = current.copy(blocks = newBlocks)
@@ -713,6 +715,122 @@ class NoteEditViewModel(
         }
         if (newBlocks.size == current.blocks.size) return
         _state.value = current.copy(blocks = newBlocks)
+        saveNow()
+    }
+
+    fun addAudioRecording(localFilePath: String, durationMs: Long) {
+        val file = java.io.File(localFilePath)
+        if (!file.exists() || file.length() == 0L) {
+            Logger.w("NoteEditVM", "addAudioRecording: missing/empty file $localFilePath")
+            return
+        }
+        val localUriString = Uri.fromFile(file).toString()
+        val current = _state.value
+
+        val list = current.blocks.toMutableList()
+        val last = list.lastOrNull()
+        if (last is ContentBlock.TextBlock && last.text.isEmpty()) {
+            list.removeAt(list.lastIndex)
+        }
+        list.add(ContentBlock.AudioBlock(uri = localUriString, durationMs = durationMs))
+        val trailingText = ContentBlock.TextBlock()
+        list.add(trailingText)
+        pushUndoSnapshot()
+        _state.value = current.copy(blocks = list, activeBlockId = trailingText.id)
+        saveNow()
+
+        // Upload to Cloudflare R2 in the background when signed in
+        applicationScope.launch {
+            try {
+                val active = AuthStore.getActive(appContext) ?: return@launch
+                if (active.token.isBlank()) return@launch
+                val result = ApiClient.uploadAudio(localUriString.toUri(), durationMs, appContext)
+                result.fold(
+                    onSuccess = { response ->
+                        val fresh = _state.value
+                        val rewritten = fresh.blocks.map { block ->
+                            if (block is ContentBlock.AudioBlock && block.uri == localUriString) {
+                                block.copy(uri = response.url)
+                            } else block
+                        }
+                        if (rewritten != fresh.blocks) {
+                            _state.value = fresh.copy(blocks = rewritten)
+                            saveNow()
+                        }
+                    },
+                    onFailure = { e ->
+                        Logger.w("NoteEditVM", "addAudioRecording: R2 upload failed, kept local", e)
+                        emitMessage(
+                            com.example.notes.ui.i18n.LanguageManager.currentStrings(appContext).voiceAudioUploadKeptLocal
+                        )
+                    }
+                )
+            } catch (t: Throwable) {
+                Logger.w("NoteEditVM", "addAudioRecording: upload crashed", t)
+            }
+        }
+    }
+
+    fun removeAudioBlock(blockId: String) {
+        val current = _state.value
+        val newBlocks = current.blocks.filterNot {
+            it is ContentBlock.AudioBlock && it.id == blockId
+        }
+        if (newBlocks.size == current.blocks.size) return
+        pushUndoSnapshot()
+        _state.value = current.copy(blocks = newBlocks)
+        saveNow()
+    }
+
+    fun insertTranscribedText(rawText: String) {
+        val spoken = rawText.trim()
+        if (spoken.isEmpty()) return
+        val current = _state.value
+        val targetInfo = resolveTargetBlock(current, snackOnFallback = false)
+        if (targetInfo == null) {
+            val newBlock = ContentBlock.TextBlock(
+                text = spoken,
+                selection = TextRange(spoken.length)
+            )
+            pushUndoSnapshot()
+            _state.value = current.copy(
+                blocks = current.blocks + newBlock,
+                activeBlockId = newBlock.id
+            )
+            saveNow()
+            return
+        }
+        val (targetId, _) = targetInfo
+        val newBlocks = current.blocks.map { block ->
+            if (block is ContentBlock.TextBlock && block.id == targetId) {
+                val selStart = block.selection.min.coerceIn(0, block.text.length)
+                val selEnd = block.selection.max.coerceIn(selStart, block.text.length)
+                val before = block.text.substring(0, selStart)
+                val after = block.text.substring(selEnd)
+                val needsLeadingSpace = before.isNotEmpty() && !before.last().isWhitespace()
+                val needsTrailingSpace = after.isNotEmpty() && !after.first().isWhitespace()
+                val insertion = buildString {
+                    if (needsLeadingSpace) append(' ')
+                    append(spoken)
+                    if (needsTrailingSpace) append(' ')
+                }
+                val newText = before + insertion + after
+                val newCursor = before.length + insertion.length
+                val shiftedRanges = StyleRanges.shiftOnEdit(
+                    ranges = block.styleRanges,
+                    at = selStart,
+                    removedLen = selEnd - selStart,
+                    insertedLen = insertion.length
+                )
+                block.copy(
+                    text = newText,
+                    selection = TextRange(newCursor),
+                    styleRanges = shiftedRanges
+                )
+            } else block
+        }
+        pushUndoSnapshot()
+        _state.value = current.copy(blocks = newBlocks, activeBlockId = targetId)
         saveNow()
     }
 
@@ -1256,6 +1374,7 @@ class NoteEditViewModel(
             if (isTrashedOrDeleted) return@withLock
             val current = _state.value
             val hasAnyImage = current.blocks.any { it is ContentBlock.ImageBlock }
+            val hasAnyAudio = current.blocks.any { it is ContentBlock.AudioBlock }
             val hasAnyText = current.blocks.any { block ->
                 if (block !is ContentBlock.TextBlock) return@any false
                 if (!block.isChecklist) {
@@ -1266,17 +1385,7 @@ class NoteEditViewModel(
                     }
                 }
             }
-            // B10 — empty-note save policy:
-            //   - Brand-new note (id == 0L) with no title, no text and
-            //     no image: skip. There's nothing to save and we'd
-            //     otherwise create a row of just `deletedAt = NULL,
-            //     title = ''` that pollutes the list.
-            //   - Existing note (id != 0L) with no title, no text and
-            //     no image: SAVE anyway. The user explicitly cleared
-            //     it; the next push will mirror the empty state to the
-            //     server, and an accidental back-tap won't silently
-            //     restore the previous content.
-            val isCompletelyEmpty = current.title.isBlank() && !hasAnyImage && !hasAnyText
+            val isCompletelyEmpty = current.title.isBlank() && !hasAnyImage && !hasAnyAudio && !hasAnyText
             if (isCompletelyEmpty && current.id == 0L) {
                 return@withLock
             }

@@ -865,6 +865,11 @@ class LocalImageMigrationTest {
             updateContentOnlyStatic(localId, newContent)
         }
         override suspend fun migrateAnonymousNotesToUser(userId: Int) = 0
+        override fun getReminderNotes(userId: Int) = kotlinx.coroutines.flow.flowOf(emptyList<NoteEntity>())
+        override fun searchReminderNotes(query: String, userId: Int) = kotlinx.coroutines.flow.flowOf(emptyList<NoteEntity>())
+        override fun getReminderCount(userId: Int) = kotlinx.coroutines.flow.flowOf(0)
+        override suspend fun getNotesWithActiveReminders() = emptyList<NoteEntity>()
+        override suspend fun updateReminder(id: Long, reminderAt: Long?, reminderRepeat: String, reminderAlertMode: String) {}
     }
 
     private companion object {

@@ -69,6 +69,7 @@ import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Label
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.LocationOn
+import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.filled.Schedule
@@ -111,6 +112,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -233,6 +235,10 @@ fun NoteEditScreen(
     viewModel: NoteEditViewModel,
     startAsChecklist: Boolean = false,
     initialImageUri: String? = null,
+    initialAudioPath: String? = null,
+    initialAudioDurationMs: Long = 0L,
+    initialVoiceText: String? = null,
+    onRequireSignIn: () -> Unit = {},
     onBack: () -> Unit
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
@@ -254,6 +260,7 @@ fun NoteEditScreen(
     var noteDetailsVisible by remember { mutableStateOf(false) }
     var insertFormatVisible by remember { mutableStateOf(false) }
     var reminderSheetVisible by remember { mutableStateOf(false) }
+    var voiceSheetVisible by remember { mutableStateOf(false) }
     var inNoteSearchActive by remember { mutableStateOf(false) }
     var inNoteSearchQuery by remember { mutableStateOf("") }
     var inNoteMatchIndex by remember { mutableIntStateOf(0) }
@@ -287,6 +294,12 @@ fun NoteEditScreen(
         else if (inNoteMatchIndex >= inNoteMatches.size) inNoteMatchIndex = 0
     }
 
+    DisposableEffect(Unit) {
+        onDispose {
+            com.example.notes.ui.voice.AudioPlayerManager.stop()
+        }
+    }
+
     // For a brand new note, seed an empty TextBlock so the content editor
     // has a target for the user to type into. Auto-focus the first block.
     LaunchedEffect(noteId) {
@@ -296,6 +309,11 @@ fun NoteEditScreen(
         ) {
             if (!initialImageUri.isNullOrBlank()) {
                 viewModel.addImageUri(initialImageUri)
+            }
+            if (!initialAudioPath.isNullOrBlank()) {
+                viewModel.addAudioRecording(initialAudioPath, initialAudioDurationMs)
+            } else if (!initialVoiceText.isNullOrBlank()) {
+                viewModel.insertTranscribedText(initialVoiceText)
             }
             viewModel.addEmptyTextBlockAtEnd()
             if (startAsChecklist) {
@@ -1037,6 +1055,7 @@ fun NoteEditScreen(
                     onBlockValueChange = viewModel::onBlockValueChange,
                     onBlockFocused = viewModel::onBlockFocused,
                     onRemoveImage = { blockId -> viewModel.removeImageBlock(blockId) },
+                    onRemoveAudio = { blockId -> viewModel.removeAudioBlock(blockId) },
                     onTapImage = { uri -> fullScreenImageUri = uri },
                     failedImageUris = failedImageUris,
                     onRetryImageUpload = { uri -> viewModel.retryImageUpload(uri) },
@@ -1062,6 +1081,7 @@ fun NoteEditScreen(
                 isChecklistActive = activeIsChecklist,
                 onToggleChecklist = viewModel::toggleChecklist,
                 onAddImage = { imagePickerLauncher.launch("image/*") },
+                onVoiceInput = { voiceSheetVisible = true },
                 onBackgroundColorClick = { bgColorPickerVisible = true },
                 onBoldClick = viewModel::toggleBold,
                 onItalicClick = viewModel::toggleItalic,
@@ -1089,6 +1109,19 @@ fun NoteEditScreen(
                 reminderSheetVisible = false
                 viewModel.clearReminder(context)
             }
+        )
+    }
+
+    if (voiceSheetVisible) {
+        com.example.notes.ui.voice.VoiceInputBottomSheet(
+            onDismiss = { voiceSheetVisible = false },
+            onAudioSaved = { filePath, durationMs ->
+                viewModel.addAudioRecording(filePath, durationMs)
+            },
+            onAiTextReady = { text ->
+                viewModel.insertTranscribedText(text)
+            },
+            onSignInClick = onRequireSignIn
         )
     }
 
@@ -1250,6 +1283,7 @@ private fun EditorToolbar(
     isChecklistActive: Boolean = false,
     onToggleChecklist: () -> Unit = {},
     onAddImage: () -> Unit,
+    onVoiceInput: () -> Unit = {},
     onBackgroundColorClick: () -> Unit,
     onBoldClick: () -> Unit,
     onItalicClick: () -> Unit,
@@ -1290,6 +1324,18 @@ private fun EditorToolbar(
                     imageVector = Icons.Filled.Image,
                     contentDescription = "Rasm qo'shish",
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(19.dp)
+                )
+            }
+
+            FloatingToolbarButton(
+                tooltip = appStrings().voiceToolbarTooltip,
+                onClick = onVoiceInput
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Mic,
+                    contentDescription = appStrings().voiceToolbarTooltip,
+                    tint = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.size(19.dp)
                 )
             }
@@ -1609,6 +1655,7 @@ private fun BlocksEditor(
     onBlockValueChange: (blockId: String, newValue: TextFieldValue) -> Unit,
     onBlockFocused: (blockId: String) -> Unit,
     onRemoveImage: (blockId: String) -> Unit,
+    onRemoveAudio: (blockId: String) -> Unit = {},
     onTapImage: (uri: String) -> Unit,
     // F-05 — which image blocks failed to upload (their local URI is
     // in the set) and the retry action for them.
@@ -1706,6 +1753,13 @@ private fun BlocksEditor(
                         // shown for images whose upload gave up.
                         uploadFailed = block.uri in failedImageUris,
                         onRetryUpload = { onRetryImageUpload(block.uri) }
+                    )
+                }
+                is ContentBlock.AudioBlock -> {
+                    com.example.notes.ui.voice.AudioBlockCard(
+                        uriString = block.uri,
+                        durationMs = block.durationMs,
+                        onRemove = { onRemoveAudio(block.id) }
                     )
                 }
             }

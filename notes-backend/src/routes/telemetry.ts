@@ -1,6 +1,10 @@
 import { Env } from '../types';
 import { errorResponse, getClientIp, getUserId, jsonResponse } from '../utils';
 import { checkRateLimit } from '../rate_limit';
+import { verifyAdminAccess } from '../admin_auth';
+import { ensureVoiceTables, getVoiceSettings } from './voice';
+
+export { verifyAdminAccess };
 
 const TELEMETRY_RATE_LIMIT_PER_MIN = 30;
 const RETENTION_MS = 1000 * 60 * 60 * 24 * 90; // 90 days (Google Play & GDPR data minimization)
@@ -239,65 +243,7 @@ export async function recordSessionRoute(request: Request, env: Env): Promise<Re
     });
 }
 
-/* ------------------------------------------------------------------ */
-/* Admin Authentication Guard                                         */
-/* ------------------------------------------------------------------ */
-
-function constantTimeEquals(a: string, b: string): boolean {
-    if (a.length !== b.length) return false;
-    let diff = 0;
-    for (let i = 0; i < a.length; i++) {
-        diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
-    }
-    return diff === 0;
-}
-
-export async function verifyAdminAccess(
-    request: Request,
-    env: Env
-): Promise<{ authorized: true; adminEmail: string } | { authorized: false; status: number; message: string }> {
-    // 1. Check X-Admin-Key header if ADMIN_SECRET is configured
-    const headerKey = request.headers.get('X-Admin-Key')?.trim() || '';
-    if (env.ADMIN_SECRET && env.ADMIN_SECRET.trim().length >= 8 && headerKey) {
-        if (constantTimeEquals(headerKey, env.ADMIN_SECRET.trim())) {
-            return { authorized: true, adminEmail: 'admin-key@notes.raximjonov.uz' };
-        }
-    }
-
-    // 2. Check Bearer JWT token
-    const userId = await getUserId(request, env);
-    if (!userId) {
-        return { authorized: false, status: 401, message: 'Admin panelga kirish uchun tizimga kiring yoki Admin Key kiriting' };
-    }
-
-    const user = await env.DB
-        .prepare('SELECT id, email FROM users WHERE id = ?')
-        .bind(userId)
-        .first<{ id: number; email: string }>();
-
-    if (!user) {
-        return { authorized: false, status: 401, message: 'Foydalanuvchi topilmadi' };
-    }
-
-    const email = user.email.trim().toLowerCase();
-    const defaultAdminEmails = ['raximjonozod1727@gmail.com', 'support@raximjonov.uz'];
-    const configuredEmails = (env.ADMIN_EMAILS || '')
-        .split(',')
-        .map(e => e.trim().toLowerCase())
-        .filter(Boolean);
-
-    const allowedEmails = configuredEmails.length > 0 ? configuredEmails : defaultAdminEmails;
-
-    if (allowedEmails.includes(email)) {
-        return { authorized: true, adminEmail: user.email };
-    }
-
-    return {
-        authorized: false,
-        status: 403,
-        message: `Sizning hisobingiz (${user.email}) admin huquqiga ega emas`,
-    };
-}
+// Admin authentication guard is imported & re-exported from ../admin_auth.
 
 /* ------------------------------------------------------------------ */
 /* GET /admin/dashboard                                               */
@@ -310,6 +256,8 @@ export async function adminDashboardRoute(request: Request, env: Env): Promise<R
     }
 
     await ensureTelemetryTables(env);
+    await ensureVoiceTables(env);
+    const voiceSettings = await getVoiceSettings(env);
 
     const url = new URL(request.url);
     const rawDays = parseInt(url.searchParams.get('days') || '14', 10);
@@ -567,14 +515,22 @@ export async function adminDashboardRoute(request: Request, env: Env): Promise<R
         ).all<any>(),
     ]);
 
-    // 5. Registered Users table (with aggregated devices, sessions, usage time, notes count, storage)
+    // 5. Registered Users table (with aggregated devices, sessions, usage time, notes count, storage, voice tokens)
     const [usersRes, userDevicesRes, userNotesRes, userImagesRes] = await Promise.all([
         env.DB.prepare(
-            `SELECT id, email, created_at
+            `SELECT id, email, created_at, password_hash, voice_token_limit, voice_tokens_used, voice_reset_period
              FROM users
              ORDER BY created_at DESC
              LIMIT 200`
-        ).all<{ id: number; email: string; created_at: number }>(),
+        ).all<{
+            id: number;
+            email: string;
+            created_at: number;
+            password_hash: string;
+            voice_token_limit: number | null;
+            voice_tokens_used: number | null;
+            voice_reset_period: string | null;
+        }>(),
         env.DB.prepare(
             `SELECT
                 install_id, user_id, platform, device_model, os_version, app_version,
@@ -665,6 +621,10 @@ export async function adminDashboardRoute(request: Request, env: Env): Promise<R
             notes_count: noteStats.notes_count,
             images_count: imgStats.images_count,
             storage_bytes: imgStats.storage_bytes,
+            is_google_user: u.password_hash === '!google-oauth',
+            voice_token_limit: u.voice_token_limit ?? voiceSettings.default_google_voice_tokens,
+            voice_tokens_used: u.voice_tokens_used ?? 0,
+            voice_reset_period: u.voice_reset_period || voiceSettings.default_voice_reset_period,
         };
     });
 
@@ -707,13 +667,17 @@ export async function adminDashboardRoute(request: Request, env: Env): Promise<R
     const totalDurationSec = devicesSummaryRow?.total_duration_sec ?? 0;
     const avgSessionDurationSec = totalSessions > 0 ? Math.round(totalDurationSec / totalSessions) : 0;
 
+    const totalVoiceTokensUsed = usersTable.reduce((sum, u) => sum + (u.voice_tokens_used || 0), 0);
+
     return jsonResponse({
         admin_email: auth.adminEmail,
         generated_at: now,
         timezone: 'Asia/Tashkent (UTC+5)',
         days_window: days,
+        voice_settings: voiceSettings,
         summary: {
             total_users: usersCountRow?.cnt ?? 0,
+            total_voice_tokens_used: totalVoiceTokensUsed,
             total_devices: devicesSummaryRow?.total_devices ?? 0,
             registered_devices: devicesSummaryRow?.registered_devices ?? 0,
             anonymous_devices: devicesSummaryRow?.anonymous_devices ?? 0,

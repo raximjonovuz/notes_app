@@ -21,6 +21,9 @@ database_id = "edb51ccd-3c6a-49d8-9252-89b6ecb655b3"
 binding = "IMAGES"
 bucket_name = "notes-images"
 
+[ai]
+binding = "AI"
+
 [vars]
 ENV = "production"
 # ALLOW_PASSWORD_AUTH is no longer in [vars] — it was left as "true" for a

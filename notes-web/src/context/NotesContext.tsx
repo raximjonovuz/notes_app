@@ -9,6 +9,8 @@ import {
   getGuestNotes,
   setGuestNotes,
   clearGuestNotes,
+  getUnsyncedNotes,
+  setUnsyncedNote,
   getPinnedIds,
   setPinnedIds,
 } from '../services/storage';
@@ -116,7 +118,22 @@ export const NotesProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       const pins = getPinnedIds();
       const serverNotes = res.notes || [];
 
-      const merged = serverNotes.map((n) => ({
+      // 3. Send edits that failed earlier, unless the server has something newer.
+      const byId = new Map(serverNotes.map((n) => [n.id, n]));
+      for (const pending of Object.values(getUnsyncedNotes())) {
+        const server = byId.get(pending.id);
+        if (server && (server.client_updated_at ?? 0) >= (pending.updated_at ?? 0)) {
+          setUnsyncedNote(pending.id, null);
+          continue;
+        }
+        try {
+          byId.set(pending.id, (await api.saveNote(pending)).note);
+        } catch {
+          byId.set(pending.id, pending); // still offline: keep showing the edit
+        }
+      }
+
+      const merged = [...byId.values()].map((n) => ({
         ...n,
         isPinned: pins.has(n.id),
       }));
@@ -265,6 +282,8 @@ export const NotesProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           updatedNote = {
             ...n,
             ...updates,
+            // The server prefers a non-zero numeric colour over the key.
+            background_color: updates.colorKey && updates.colorKey !== n.background_color_key ? 0 : n.background_color,
             background_color_key: updates.colorKey || updates.background_color_key || n.background_color_key,
             updated_at: now,
             client_updated_at: now,
@@ -429,7 +448,7 @@ export const NotesProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       setNotes((prev) => {
         const nextNotes = prev.map((n) => {
           if (n.id !== id) return n;
-          targetNote = { ...n, background_color_key: colorKey, updated_at: now };
+          targetNote = { ...n, background_color: 0, background_color_key: colorKey, updated_at: now };
           return targetNote;
         });
 

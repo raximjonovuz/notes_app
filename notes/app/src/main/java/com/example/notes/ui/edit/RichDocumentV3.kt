@@ -49,6 +49,13 @@ sealed class V3Block {
     data class Image(
         val uri: String
     ) : V3Block()
+
+    @Serializable
+    @SerialName("audio")
+    data class Audio(
+        val uri: String,
+        val durationMs: Long = 0L
+    ) : V3Block()
 }
 
 @Serializable

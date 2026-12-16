@@ -271,7 +271,8 @@ export async function listNotes(request: Request, userId: number, env: Env): Pro
 
     // Only the "full sync" path is cacheable: incremental pulls and the
     // tombstones-only listing must always see fresh data.
-    const cacheable = sinceParam === null && !includeDeleted;
+    const offset = Math.max(0, toInt(url.searchParams.get('offset'), 0));
+    const cacheable = sinceParam === null && !includeDeleted && offset === 0 && !url.searchParams.has('limit');
     // A9: capture the version up-front. If a write bumps the version
     // mid-request, the cache GET below will still use the OLD version
     // (we read the body before checking), and the response we cache
@@ -353,9 +354,9 @@ export async function listNotes(request: Request, userId: number, env: Env): Pro
                 'client_updated_at, client_created_at, change_id, deleted_at, ' +
                 'is_favorite, is_trashed, background_color ' +
                 'FROM notes WHERE user_id = ? AND deleted_at IS NULL ' +
-                'ORDER BY change_id ASC LIMIT ?'
+                'ORDER BY change_id ASC LIMIT ? OFFSET ?'
             )
-            .bind(userId, limit + 1)
+            .bind(userId, limit + 1, offset)
             .all();
         const all = result.results as any[];
         hasMore = all.length > limit;

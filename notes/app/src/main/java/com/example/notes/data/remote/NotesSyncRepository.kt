@@ -155,6 +155,47 @@ class NotesSyncRepository(
      * The new prefix the editor uses to insert image blocks (since
      * F-28 the file lives under `filesDir/images/`, not `filesDir/`).
      */
+    private fun hasLocalAudioUri(content: String): Boolean {
+        if (!content.contains("file://")) return false
+        val blocks = com.example.notes.ui.edit.parseBlocksFromContent(content)
+        return blocks.any { block ->
+            block is com.example.notes.ui.edit.ContentBlock.AudioBlock &&
+                com.example.notes.util.LocalAudioUri.isLocalAudioUri(block.uri, context)
+        }
+    }
+
+    /**
+     * Upload any pending local `file://.../audios/...` blocks on [note] to R2
+     * and return the updated NoteEntity (or the original if nothing changed).
+     */
+    private suspend fun resolveLocalAudioBlocks(note: NoteEntity): NoteEntity {
+        if (!hasLocalAudioUri(note.content)) return note
+        val uploadedUrls = HashMap<String, String>()
+        for (block in com.example.notes.ui.edit.parseBlocksFromContent(note.content)) {
+            if (block is com.example.notes.ui.edit.ContentBlock.AudioBlock &&
+                com.example.notes.util.LocalAudioUri.isLocalAudioUri(block.uri, context)
+            ) {
+                ApiClient.uploadAudio(android.net.Uri.parse(block.uri), block.durationMs, context)
+                    .getOrNull()?.let { uploadedUrls[block.uri] = it.url }
+            }
+        }
+        if (uploadedUrls.isEmpty()) return note
+        // The upload takes a while and the user may have kept typing, so
+        // change only the audio addresses in the row as it is now.
+        val latest = noteDao.getNoteById(note.id) ?: return note
+        val blocks = com.example.notes.ui.edit.parseBlocksFromContent(latest.content).map { block ->
+            val url = (block as? com.example.notes.ui.edit.ContentBlock.AudioBlock)?.let { uploadedUrls[it.uri] }
+            if (url != null) (block as com.example.notes.ui.edit.ContentBlock.AudioBlock).copy(uri = url) else block
+        }
+        // Bump the revision so the new address is pushed to the server.
+        val updated = latest.copy(
+            content = com.example.notes.ui.edit.serializeBlocksToContent(blocks),
+            dirtyRevision = latest.dirtyRevision + 1
+        )
+        noteDao.updateNote(updated)
+        return updated
+    }
+
     internal val localFileUriPrefix: String by lazy {
         com.example.notes.util.LocalImageUri.newPrefix(context)
     }
@@ -472,9 +513,13 @@ class NotesSyncRepository(
         localContent: String,
         serverContent: String
     ): String {
-        if (!serverContent.contains(com.example.notes.util.LocalImageUri.MARKER_PREFIX) ||
-            !hasLocalImageUri(localContent)
-        ) {
+        val hasImageMarker =
+            serverContent.contains(com.example.notes.util.LocalImageUri.MARKER_PREFIX) &&
+                hasLocalImageUri(localContent)
+        val hasAudioMarker =
+            serverContent.contains(com.example.notes.util.LocalAudioUri.MARKER_PREFIX) &&
+                hasLocalAudioUri(localContent)
+        if (!hasImageMarker && !hasAudioMarker) {
             return serverContent
         }
         val localBlocks = com.example.notes.ui.edit.parseBlocksFromContent(localContent)
@@ -484,6 +529,10 @@ class NotesSyncRepository(
                 com.example.notes.util.LocalImageUri.isLocalImageUri(block.uri, context)
             ) {
                 localUriByMarker[com.example.notes.util.LocalImageUri.toMarker(block.uri)] = block.uri
+            } else if (block is com.example.notes.ui.edit.ContentBlock.AudioBlock &&
+                com.example.notes.util.LocalAudioUri.isLocalAudioUri(block.uri, context)
+            ) {
+                localUriByMarker[com.example.notes.util.LocalAudioUri.toMarker(block.uri)] = block.uri
             }
         }
         if (localUriByMarker.isEmpty()) return serverContent
@@ -493,6 +542,14 @@ class NotesSyncRepository(
         val restored = serverBlocks.map { block ->
             if (block is com.example.notes.ui.edit.ContentBlock.ImageBlock &&
                 com.example.notes.util.LocalImageUri.isMarker(block.uri)
+            ) {
+                val localUri = localUriByMarker[block.uri]
+                if (localUri != null) {
+                    mutated = true
+                    block.copy(uri = localUri)
+                } else block
+            } else if (block is com.example.notes.ui.edit.ContentBlock.AudioBlock &&
+                com.example.notes.util.LocalAudioUri.isMarker(block.uri)
             ) {
                 val localUri = localUriByMarker[block.uri]
                 if (localUri != null) {
@@ -568,8 +625,10 @@ class NotesSyncRepository(
             )
         }
 
-        val sanitizedLocalContent = com.example.notes.util.LocalImageUri
-            .sanitizeForWire(local.content, context)
+        val sanitizedLocalContent = com.example.notes.util.LocalAudioUri.sanitizeForWire(
+            com.example.notes.util.LocalImageUri.sanitizeForWire(local.content, context),
+            context
+        )
         val baseEqualLocal = baseTitle == local.title &&
             (baseContent == local.content || baseContent == sanitizedLocalContent)
         val baseEqualServer = baseTitle == server.title && baseContent == server.content
@@ -873,6 +932,11 @@ class NotesSyncRepository(
      * a successful upsert is gone.
      */
     private suspend fun pushLocalChangesInternal(userId: Int): Int {
+        // Recordings made offline go up with the next sync, even when the
+        // note's text has already been pushed.
+        noteDao.getAllNotesSnapshot(userId)
+            .filter { it.content.contains("/audios/") }
+            .forEach { resolveLocalAudioBlocks(it) }
         if (abortIfUserChanged(userId, "pushLocalChanges")) return 0
         if (!isOnline()) {
             Logger.d(tag, "pushLocalChanges: offline, skipping")
@@ -979,23 +1043,18 @@ class NotesSyncRepository(
         }
 
         var pushed = 0
-        for (note in ready) {
+        for (rawNote in ready) {
+            val note = resolveLocalAudioBlocks(rawNote)
             // B3 — the local UUID is authoritative. The server's UPSERT
             // is a no-op when it sees the same id.
             //
             // F-05 — the wire copy of the content is sanitized: any
-            // image block that still points at a LOCAL file
-            // (`file://<filesDir>/images/img_X`) is replaced by a
-            // synthetic `pending-image:` marker. The local row keeps
-            // its `file://` URI (the editor needs it to render and
-            // to re-upload), but the server — and therefore every
-            // other device — never sees this device's filesystem
-            // path. When the R2 upload finally succeeds the editor
-            // rewrites the block to the public URL, the note is
-            // saved (dirtyRevision bumps) and the next push ships
-            // the real URL.
-            val wireContent = com.example.notes.util.LocalImageUri
-                .sanitizeForWire(note.content, context)
+            // image/audio block that still points at a LOCAL file
+            // is replaced by a synthetic marker so filesystem paths never leak.
+            val wireContent = com.example.notes.util.LocalAudioUri.sanitizeForWire(
+                com.example.notes.util.LocalImageUri.sanitizeForWire(note.content, context),
+                context
+            )
             val dto = NoteSyncDto(
                 id = note.serverId ?: java.util.UUID.randomUUID().toString(),
                 title = note.title,
