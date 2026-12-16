@@ -60,7 +60,7 @@ android {
         applicationId = "com.raximjonov.smartnotes"
         minSdk = 24
         targetSdk = 37
-        versionCode = 13
+        versionCode = 14
 
         versionName = "1.3.0"
     }

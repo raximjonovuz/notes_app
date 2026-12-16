@@ -315,6 +315,11 @@ data class AppStrings(
     val voiceInsert: String,
     val voiceRecognizeError: String,
     val voiceOnlineOnly: String,
+    val voiceConsentTitle: String,
+    val voiceConsentMessage: String,
+    val voiceConsentPolicy: String,
+    val voiceConsentAgree: String,
+    val voiceConsentDecline: String,
 
     // Daily Reminder Notification
     val reminderChannelName: String,
@@ -532,6 +537,11 @@ val StringsUz = AppStrings(
     voiceInsert = "Qaydga qo'shish",
     voiceRecognizeError = "Ovozni tanib bo'lmadi. Internetni tekshirib, qayta urinib ko'ring.",
     voiceOnlineOnly = "AI yozish faqat internet bor paytda ishlaydi.",
+    voiceConsentTitle = "Ovozli kiritish shartlari",
+    voiceConsentMessage = "Ovozli kiritish uchun ilova mikrofondan foydalanadi. Faqat siz yozishni boshlaganingizda.\n\n• AI yozish: nutqingiz matnga aylantirish uchun telefoningizdagi nutqni tanish xizmatiga (odatda Google) yoki serverimiz orqali VoiceLab / Cloudflare xizmatiga yuboriladi.\n• Ovozli saqlash: audio qaydingiz bilan birga serverimizda saqlanadi. O'chirsangiz, taxminan bir haftada serverdan ham o'chadi.\n\nOvozingiz reklama uchun ishlatilmaydi va sotilmaydi.",
+    voiceConsentPolicy = "Maxfiylik siyosatini o'qish",
+    voiceConsentAgree = "Roziman",
+    voiceConsentDecline = "Bekor qilish",
 
     reminderChannelName = "Kunlik eslatmalar",
     reminderChannelDescription = "Kunlik faollik va qaydlar eslatmalari",
@@ -752,6 +762,11 @@ val StringsRu = AppStrings(
     voiceInsert = "Добавить в заметку",
     voiceRecognizeError = "Не удалось распознать речь. Проверьте интернет и попробуйте снова.",
     voiceOnlineOnly = "AI диктовка работает только при подключении к интернету.",
+    voiceConsentTitle = "Условия голосового ввода",
+    voiceConsentMessage = "Для голосового ввода приложение использует микрофон — только когда вы сами начинаете запись.\n\n• AI диктовка: речь передаётся для распознавания в службу распознавания вашего телефона (обычно Google) или через наш сервер в VoiceLab / Cloudflare.\n• Голосовая заметка: аудио хранится на нашем сервере вместе с заметкой. После удаления оно стирается с сервера примерно через неделю.\n\nВаш голос не используется для рекламы и не продаётся.",
+    voiceConsentPolicy = "Политика конфиденциальности",
+    voiceConsentAgree = "Согласен",
+    voiceConsentDecline = "Отмена",
 
     reminderChannelName = "Ежедневные напоминания",
     reminderChannelDescription = "Ежедневные напоминания о заметках и планах",
@@ -972,6 +987,11 @@ val StringsEn = AppStrings(
     voiceInsert = "Add to note",
     voiceRecognizeError = "Could not recognise speech. Check the internet and try again.",
     voiceOnlineOnly = "AI writing works only when you are online.",
+    voiceConsentTitle = "Voice input terms",
+    voiceConsentMessage = "Voice input uses the microphone, only when you start recording.\n\n• AI writing: your speech is sent to your phone's speech recognition service (usually Google), or through our server to VoiceLab / Cloudflare, to turn it into text.\n• Voice notes: the audio is stored on our server with your note. If you delete it, it is removed from the server within about a week.\n\nYour voice is not used for advertising and is never sold.",
+    voiceConsentPolicy = "Read the privacy policy",
+    voiceConsentAgree = "I agree",
+    voiceConsentDecline = "Cancel",
 
     reminderChannelName = "Daily reminders",
     reminderChannelDescription = "Daily reminders to capture your thoughts and notes",

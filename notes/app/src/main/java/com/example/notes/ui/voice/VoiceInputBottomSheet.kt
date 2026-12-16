@@ -1,5 +1,8 @@
 package com.example.notes.ui.voice
 
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import android.Manifest
 import android.speech.SpeechRecognizer
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -95,6 +98,9 @@ enum class VoiceInputMode {
     AI_WRITE
 }
 
+private const val VOICE_CONSENT_KEY = "consent_v1"
+private const val PRIVACY_URL = "https://notes.raximjonov.uz/privacy.html"
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun VoiceInputBottomSheet(
@@ -109,6 +115,10 @@ fun VoiceInputBottomSheet(
     val s = appStrings()
 
     var selectedMode by remember { mutableStateOf(initialMode) }
+
+    // Shown once, before the microphone is first used.
+    val consentPrefs = remember(context) { context.getSharedPreferences("voice", Context.MODE_PRIVATE) }
+    var hasConsent by remember { mutableStateOf(consentPrefs.getBoolean(VOICE_CONSENT_KEY, false)) }
     var hasMicPermission by remember {
         mutableStateOf(
             ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
@@ -249,6 +259,31 @@ fun VoiceInputBottomSheet(
                 TextButton(onClick = { showDiscardDialog = false }) { Text(s.voiceDiscardKeep) }
             }
         )
+    }
+
+    if (!hasConsent) {
+        val uriHandler = LocalUriHandler.current
+        AlertDialog(
+            onDismissRequest = onDismiss,
+            title = { Text(s.voiceConsentTitle) },
+            text = {
+                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                    Text(s.voiceConsentMessage)
+                    TextButton(onClick = { uriHandler.openUri(PRIVACY_URL) }) {
+                        Text(s.voiceConsentPolicy)
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    consentPrefs.edit().putBoolean(VOICE_CONSENT_KEY, true).apply()
+                    hasConsent = true
+                    if (!hasMicPermission) permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                }) { Text(s.voiceConsentAgree) }
+            },
+            dismissButton = { TextButton(onClick = onDismiss) { Text(s.voiceConsentDecline) } }
+        )
+        return
     }
 
     ModalBottomSheet(

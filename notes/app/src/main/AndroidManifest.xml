@@ -10,6 +10,8 @@
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- Voice input is optional: devices without a microphone can still install the app. -->
+    <uses-feature android:name="android.hardware.microphone" android:required="false" />
 
     <!-- Lets the app find the phone's speech recogniser (Android 11+). -->
     <queries>
