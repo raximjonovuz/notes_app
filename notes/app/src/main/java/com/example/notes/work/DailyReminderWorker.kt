@@ -79,8 +79,8 @@ class DailyReminderWorker(
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
 
-            val notification = NotificationCompat.Builder(context, CHANNEL_ID)
-                .setSmallIcon(R.drawable.ic_launcher_foreground)
+            val notification = com.example.notes.notification.NotificationIcons
+                .apply(context, NotificationCompat.Builder(context, CHANNEL_ID))
                 .setContentTitle(selected.first)
                 .setContentText(selected.second)
                 .setStyle(NotificationCompat.BigTextStyle().bigText(selected.second))

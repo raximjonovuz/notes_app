@@ -66,8 +66,7 @@ object AppUpdateNotifier {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val notification = NotificationCompat.Builder(context, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_launcher_foreground)
+        val notification = NotificationIcons.apply(context, NotificationCompat.Builder(context, CHANNEL_ID))
             .setContentTitle("Ilovaning yangi versiyasi mavjud")
             .setContentText("SmartNotes yangilandi — yangi imkoniyatlar uchun Google Play orqali yangilang.")
             .setStyle(

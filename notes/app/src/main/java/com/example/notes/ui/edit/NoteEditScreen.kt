@@ -333,9 +333,13 @@ fun NoteEditScreen(
 // so we only surface failures. V4.2 used a visible Save button +
 // snackbar; that model would still apply if you wanted manual control
 // — flip [showSavedToast] in NoteEditViewModel.
+    // The save button appears once the text has changed (an autosave has
+    // run) and hides again after the user taps it.
+    var showSaveButton by remember { mutableStateOf(false) }
     LaunchedEffect(saveStatus) {
         when (val s = saveStatus) {
             is SaveStatus.Saved -> {
+                showSaveButton = true
                 // V5.1.5 — keep the "Saved" tick visible for ~1.2s so the
                 // user can see something happened, then drop to Idle.
                 kotlinx.coroutines.delay(1200L)
@@ -534,9 +538,7 @@ fun NoteEditScreen(
         containerColor = cardBg,
         topBar = {
             TopAppBar(
-                title = {
-                    SaveStatusIndicator(saveStatus = saveStatus)
-                },
+                title = {},
                 navigationIcon = {
                     IconButton(onClick = {
                         viewModel.saveNow()
@@ -556,6 +558,34 @@ fun NoteEditScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier.padding(end = 4.dp)
                     ) {
+                        if (showSaveButton) {
+                            val savedText = LanguageManager.currentStrings(context).noteSavedMessage
+                            Box(
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable {
+                                        viewModel.saveNow()
+                                        showSaveButton = false
+                                        scope.launch {
+                                            snackbarHostState.currentSnackbarData?.dismiss()
+                                            snackbarHostState.showSnackbar(
+                                                message = savedText,
+                                                duration = androidx.compose.material3.SnackbarDuration.Short
+                                            )
+                                        }
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Check,
+                                    contentDescription = savedText,
+                                    tint = onColor.copy(alpha = 0.8f),
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                        }
+
                         val pinScale by androidx.compose.animation.core.animateFloatAsState(
                             targetValue = if (state.isPinned) 1.15f else 1.0f,
                             animationSpec = androidx.compose.animation.core.spring(

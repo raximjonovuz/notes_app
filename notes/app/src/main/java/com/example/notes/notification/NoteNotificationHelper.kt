@@ -110,8 +110,7 @@ object NoteNotificationHelper {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val builder = NotificationCompat.Builder(context, channelId)
-            .setSmallIcon(R.drawable.ic_launcher_foreground)
+        val builder = NotificationIcons.apply(context, NotificationCompat.Builder(context, channelId))
             .setContentTitle(titleText)
             .setContentText(plainPreview)
             .setStyle(NotificationCompat.BigTextStyle().bigText(plainPreview))
