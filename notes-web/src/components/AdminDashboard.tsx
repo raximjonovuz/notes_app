@@ -25,11 +25,32 @@ import {
   Mic,
   Sparkles,
   X,
+  Sun,
+  Moon,
+  Info,
+  Trophy,
 } from 'lucide-react';
 import { api } from '../services/api';
 import { getStoredAdminKey, setStoredAdminKey } from '../services/telemetry';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
+import {
+  BarChart,
+  Badge,
+  Card,
+  CardHeader,
+  DashboardSkeleton,
+  EmptyState,
+  FIELD,
+  FOCUS_RING,
+  Legend,
+  MiniStat,
+  Segmented,
+  SplitBar,
+  StatCard,
+  TABLE,
+  type ChartDatum,
+} from './AdminUi';
 
 interface AdminDashboardProps {
   onBackToApp: () => void;
@@ -84,6 +105,59 @@ export function formatRelativeTime(ts: number): string {
   return formatDateTime(ts);
 }
 
+const PERSON_TIP = '1 kishi = 1 account yoki 1 loginsiz qurilma. Bir account bir nechta qurilmadan kirsa ham 1 kishi hisoblanadi.';
+const DEVICE_TIP = 'Qurilma alohida sanaladi va kishi sonidan farq qilishi mumkin: bitta account bir nechta qurilmada bo\'lishi mumkin.';
+
+const PERIOD_LABEL: Record<string, string> = {
+  monthly: 'oylik',
+  daily: 'kunlik',
+  lifetime: 'bir martalik',
+};
+
+// Chart + text colours for the two kinds of people. Kept in one place for light/dark contrast.
+const SEG_ACCOUNT = 'bg-[#2D6A4F] dark:bg-[#52B788]';
+const SEG_GUEST = 'bg-amber-600 dark:bg-amber-400';
+const TXT_ACCOUNT = 'text-emerald-700 dark:text-emerald-400';
+const TXT_GUEST = 'text-amber-700 dark:text-amber-400';
+const TXT_TIME = 'text-blue-700 dark:text-blue-300';
+
+const PlatformIcon: React.FC<{ platform: string; className?: string }> = ({ platform, className = 'w-4 h-4' }) =>
+  platform === 'android' ? (
+    <Smartphone className={`${className} text-emerald-700 dark:text-emerald-400`} aria-label="Android" />
+  ) : (
+    <Globe className={`${className} text-blue-700 dark:text-blue-400`} aria-label="Web" />
+  );
+
+const TableScroll: React.FC<{ label: string; children: React.ReactNode }> = ({ label, children }) => (
+  <div
+    role="region"
+    aria-label={label}
+    tabIndex={0}
+    className={`${TABLE.wrap} focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#2D6A4F] dark:focus-visible:ring-[#52B788]`}
+  >
+    {children}
+  </div>
+);
+
+const SearchBox: React.FC<{
+  value: string;
+  onChange: (v: string) => void;
+  placeholder: string;
+  className?: string;
+}> = ({ value, onChange, placeholder, className = '' }) => (
+  <div className={`relative ${className}`}>
+    <Search className="w-4 h-4 text-slate-500 dark:text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" aria-hidden="true" />
+    <input
+      type="search"
+      value={value}
+      onChange={(e) => onChange(e.target.value)}
+      placeholder={placeholder}
+      aria-label={placeholder}
+      className={`${FIELD} pl-9`}
+    />
+  </div>
+);
+
 export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onBackToApp }) => {
   const { user, isAuthenticated, openLoginModal } = useAuth();
   const { isDark, toggleTheme } = useTheme();
@@ -115,6 +189,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onBackToApp }) =
   const [userPeriodInput, setUserPeriodInput] = useState<'daily' | 'monthly' | 'lifetime'>('monthly');
   const [userResetUsed, setUserResetUsed] = useState<boolean>(false);
   const [savingUserLimit, setSavingUserLimit] = useState<boolean>(false);
+  const [userLimitError, setUserLimitError] = useState<string | null>(null);
 
   const fetchDashboard = useCallback(
     async (selectedDays: number, keyOverride?: string) => {
@@ -152,6 +227,16 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onBackToApp }) =
     return () => clearInterval(id);
   }, [days, adminKey, error]);
 
+  // Close the limit dialog with Escape
+  useEffect(() => {
+    if (!editingVoiceUser) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setEditingVoiceUser(null);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [editingVoiceUser]);
+
   const handleSaveAdminKey = (e: React.FormEvent) => {
     e.preventDefault();
     const cleaned = keyInput.trim();
@@ -168,7 +253,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onBackToApp }) =
 
     for (const d of data.daily_series || []) {
       rows.push(
-        `Kunlik hisobot,${d.date},Jami: ${d.active_devices} (Accountli: ${d.authenticated_devices} / Anonim: ${d.anonymous_devices}),all,Active Users: ${d.active_users},New Devices: ${d.new_devices},${d.sessions_count},${d.total_duration_sec},${d.date}`
+        `Kunlik hisobot,${d.date},Jami kishi: ${d.active_people} (Accountli: ${d.active_accounts} / Mehmon: ${d.active_guests}),all,Qurilmalar: ${d.active_devices},Yangi odamlar: ${d.new_people},${d.sessions_count},${d.total_duration_sec},${d.date}`
       );
     }
 
@@ -178,7 +263,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onBackToApp }) =
       );
     }
 
-    const csvContent = '\uFEFF' + rows.join('\n');
+    const csvContent = '﻿' + rows.join('\n');
     const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -225,51 +310,138 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onBackToApp }) =
   const dailySeries: any[] = data?.daily_series || [];
   const weeklySeries: any[] = data?.weekly_series || [];
 
-  // Max values for scaling SVG charts
-  const maxDailyDevices = useMemo(
-    () => Math.max(1, ...dailySeries.map((d) => d.active_devices || 0)),
-    [dailySeries]
-  );
-  const maxDailyDurationMin = useMemo(
-    () => Math.max(1, ...dailySeries.map((d) => Math.ceil((d.total_duration_sec || 0) / 60))),
-    [dailySeries]
-  );
   const maxWeeklyDevices = useMemo(
-    () => Math.max(1, ...weeklySeries.map((w) => w.active_devices || 0)),
+    () => Math.max(1, ...weeklySeries.map((w) => w.active_people || 0)),
     [weeklySeries]
   );
 
+  // Chart 1: people per day (accounts + guests, stacked)
+  const peopleChart: ChartDatum[] = useMemo(
+    () =>
+      dailySeries.map((d) => {
+        const total = d.active_people || 0;
+        const acc = d.active_accounts || 0;
+        const guests = d.active_guests || 0;
+        return {
+          key: d.date,
+          xLabel: String(d.date).slice(5),
+          total,
+          topLabel: String(total),
+          segments: [
+            { value: acc, className: SEG_ACCOUNT },
+            { value: guests, className: SEG_GUEST },
+          ],
+          ariaLabel: `${d.date}: jami ${total} kishi, ${acc} account, ${guests} mehmon, ${d.active_devices || 0} qurilma`,
+          tooltip: (
+            <div className="space-y-0.5">
+              <div className="font-semibold">{d.date}</div>
+              <div>
+                Jami: <b>{total}</b> kishi
+              </div>
+              <div className="flex items-center gap-1.5">
+                <span className={`w-2 h-2 rounded-sm ${SEG_ACCOUNT}`} /> Account: <b>{acc}</b>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <span className={`w-2 h-2 rounded-sm ${SEG_GUEST}`} /> Mehmon: <b>{guests}</b>
+              </div>
+              <div className="opacity-80 pt-0.5">
+                {d.active_devices || 0} qurilma · {formatDuration(d.total_duration_sec)}
+              </div>
+            </div>
+          ),
+        };
+      }),
+    [dailySeries]
+  );
+
+  // Chart 2: usage minutes per day
+  const durationChart: ChartDatum[] = useMemo(
+    () =>
+      dailySeries.map((d) => {
+        const sec = d.total_duration_sec || 0;
+        const mins = Math.round(sec / 60);
+        return {
+          key: d.date,
+          xLabel: String(d.date).slice(5),
+          total: sec / 60,
+          topLabel: mins > 0 ? `${mins}d` : `${sec}s`,
+          segments: [{ value: sec / 60, className: 'bg-blue-600 dark:bg-sky-400' }],
+          ariaLabel: `${d.date}: ${formatDuration(sec)}, ${d.sessions_count || 0} sessiya`,
+          tooltip: (
+            <div className="space-y-0.5">
+              <div className="font-semibold">{d.date}</div>
+              <div>
+                Jami vaqt: <b>{formatDuration(sec)}</b>
+              </div>
+              <div>Sessiyalar: {d.sessions_count} ta</div>
+              <div>Yangi odamlar: +{d.new_people}</div>
+            </div>
+          ),
+        };
+      }),
+    [dailySeries]
+  );
+
+  const tabs: { id: AdminTab; label: string; icon: React.ComponentType<{ className?: string }> }[] = summary
+    ? [
+        { id: 'overview', label: 'Umumiy & Diagrammalar', icon: BarChart3 },
+        { id: 'reports', label: 'Kunlik va Haftalik Hisobot', icon: Calendar },
+        { id: 'users', label: `Accountlar (${summary.total_users})`, icon: Users },
+        { id: 'devices', label: `Qurilmalar (${summary.total_devices})`, icon: Smartphone },
+        { id: 'sessions', label: 'Kirishlar Tarixi (Log)', icon: Activity },
+      ]
+    : [];
+
+  const onTabKeyDown = (e: React.KeyboardEvent, idx: number) => {
+    let next = -1;
+    if (e.key === 'ArrowRight') next = (idx + 1) % tabs.length;
+    else if (e.key === 'ArrowLeft') next = (idx - 1 + tabs.length) % tabs.length;
+    else if (e.key === 'Home') next = 0;
+    else if (e.key === 'End') next = tabs.length - 1;
+    if (next >= 0) {
+      e.preventDefault();
+      const id = tabs[next].id;
+      setActiveTab(id);
+      document.getElementById(`admin-tab-${id}`)?.focus();
+    }
+  };
+
+  const headerBtn = `p-2 min-w-9 min-h-9 inline-flex items-center justify-center rounded-xl bg-white dark:bg-[#303134] hover:bg-slate-50 dark:hover:bg-[#3c4043] border border-slate-200 dark:border-[#4a4d51] text-slate-700 dark:text-slate-200 motion-safe:transition-colors cursor-pointer ${FOCUS_RING}`;
+
   return (
-    <div className="min-h-screen bg-[#f8fafc] dark:bg-[#16171a] text-[#1e293b] dark:text-[#e8eaed] flex flex-col">
+    <div className="min-h-screen bg-slate-50 dark:bg-[#16171a] text-slate-800 dark:text-[#e8eaed] flex flex-col">
       {/* Top Navbar */}
-      <header className="sticky top-0 z-40 bg-white/95 dark:bg-[#202124]/95 backdrop-blur-md border-b border-gray-200 dark:border-[#3c4043] px-3 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-3">
+      <header className="sticky top-0 z-40 bg-white/95 dark:bg-[#202124]/95 backdrop-blur-md border-b border-slate-200 dark:border-[#3c4043] px-3 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-3 min-w-0">
           <button
+            type="button"
             onClick={onBackToApp}
-            className="p-2 rounded-xl hover:bg-gray-100 dark:hover:bg-white/10 text-[#5f6368] dark:text-[#e8eaed] flex items-center gap-1.5 text-sm font-medium transition-colors cursor-pointer"
+            className={`p-2 min-h-9 rounded-xl hover:bg-slate-100 dark:hover:bg-white/10 text-slate-700 dark:text-slate-200 flex items-center gap-1.5 text-sm font-medium motion-safe:transition-colors cursor-pointer ${FOCUS_RING}`}
+            aria-label="Qaydlarga qaytish"
             title="Qaydlarga qaytish"
           >
             <ArrowLeft className="w-4 h-4" />
             <span className="hidden sm:inline">Qaydlarga qaytish</span>
           </button>
 
-          <div className="h-5 w-[1px] bg-gray-200 dark:bg-[#3c4043]" />
+          <div className="h-5 w-px bg-slate-200 dark:bg-[#3c4043]" aria-hidden="true" />
 
-          <div className="flex items-center gap-2.5">
-            <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-[#1B4332] to-[#2D6A4F] text-white flex items-center justify-center shadow-sm">
-              <BarChart3 className="w-5 h-5" />
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-[#1B4332] to-[#2D6A4F] text-white flex items-center justify-center shadow-sm shrink-0">
+              <BarChart3 className="w-5 h-5" aria-hidden="true" />
             </div>
-            <div>
+            <div className="min-w-0">
               <div className="flex items-center gap-2">
-                <h1 className="text-base sm:text-lg font-bold tracking-tight text-gray-900 dark:text-white">
+                <h1 className="text-base sm:text-lg font-bold tracking-tight text-slate-900 dark:text-white truncate">
                   Notes Admin Panel
                 </h1>
-                <span className="hidden md:inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
-                  <ShieldCheck className="w-3 h-3" />
-                  Google Play Compliant
+                <span className="hidden lg:inline-flex">
+                  <Badge tone="emerald" icon={ShieldCheck}>
+                    Google Play Compliant
+                  </Badge>
                 </span>
               </div>
-              <p className="text-[11px] text-gray-500 dark:text-gray-400">
+              <p className="hidden sm:block text-xs text-slate-500 dark:text-slate-400 truncate">
                 Kunlik va haftalik faollik, qurilmalar hamda foydalanish vaqti tahlili
               </p>
             </div>
@@ -279,84 +451,91 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onBackToApp }) =
         {/* Right Controls */}
         <div className="flex items-center gap-2 flex-wrap">
           {summary && (
-            <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800/70 text-xs font-medium text-emerald-800 dark:text-emerald-300">
-              <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-              <span>Hozir faol: {summary.online_now_devices} ta qurilma</span>
+            <div
+              role="status"
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-emerald-50 dark:bg-emerald-900/30 border border-emerald-200 dark:border-emerald-800/70 text-xs font-medium text-emerald-800 dark:text-emerald-300"
+            >
+              <span className="w-2 h-2 rounded-full bg-emerald-600 dark:bg-emerald-400 motion-safe:animate-pulse" aria-hidden="true" />
+              <span>
+                Hozir faol: {summary.online_now_people} kishi
+                {summary.online_now_devices !== summary.online_now_people && ` (${summary.online_now_devices} qurilma)`}
+              </span>
             </div>
           )}
 
-          {/* Period Selector */}
-          <div className="flex items-center bg-gray-100 dark:bg-[#303134] p-0.5 rounded-xl border border-gray-200 dark:border-[#3c4043]">
-            {[7, 14, 30, 90].map((d) => (
-              <button
-                key={d}
-                onClick={() => setDays(d)}
-                className={`px-2.5 py-1 rounded-lg text-xs font-medium transition-all cursor-pointer ${
-                  days === d
-                    ? 'bg-white dark:bg-[#1B4332] text-[#1B4332] dark:text-white shadow-xs'
-                    : 'text-gray-600 dark:text-gray-300 hover:text-gray-900'
-                }`}
-              >
-                {d} kun
-              </button>
-            ))}
-          </div>
+          <Segmented
+            ariaLabel="Davr"
+            value={days}
+            onChange={setDays}
+            options={[7, 14, 30, 90].map((d) => ({ id: d, label: `${d} kun` }))}
+          />
 
           {data && (
             <button
+              type="button"
               onClick={handleExportCsv}
-              className="px-3 py-1.5 rounded-xl bg-white dark:bg-[#303134] hover:bg-gray-50 dark:hover:bg-[#3c4043] border border-gray-200 dark:border-[#5f6368] text-xs font-medium flex items-center gap-1.5 transition-colors cursor-pointer"
+              className={`${headerBtn} px-3 gap-1.5 text-xs font-medium`}
+              aria-label="Hisobotni CSV formatda yuklab olish"
               title="Hisobotni CSV formatda yuklab olish"
             >
-              <Download className="w-3.5 h-3.5" />
+              <Download className="w-4 h-4" />
               <span className="hidden sm:inline">CSV Hisobot</span>
             </button>
           )}
 
           <button
+            type="button"
             onClick={() => setShowKeyForm(!showKeyForm)}
-            className="p-2 rounded-xl bg-white dark:bg-[#303134] hover:bg-gray-50 dark:hover:bg-[#3c4043] border border-gray-200 dark:border-[#5f6368] text-gray-600 dark:text-gray-300 transition-colors cursor-pointer"
+            className={headerBtn}
+            aria-label="Admin kalit sozlamasi"
+            aria-expanded={showKeyForm}
             title="Admin kalit sozlamasi"
           >
             <KeyRound className="w-4 h-4" />
           </button>
 
           <button
+            type="button"
             onClick={() => fetchDashboard(days)}
             disabled={loading}
-            className="p-2 rounded-xl bg-[#2D6A4F] hover:bg-[#1B4332] text-white transition-colors cursor-pointer disabled:opacity-60"
+            className={`p-2 min-w-9 min-h-9 inline-flex items-center justify-center rounded-xl bg-[#2D6A4F] hover:bg-[#1B4332] text-white motion-safe:transition-colors cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed ${FOCUS_RING}`}
+            aria-label="Yangilash"
             title="Yangilash"
           >
-            <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
+            <RefreshCw className={`w-4 h-4 ${loading ? 'motion-safe:animate-spin' : ''}`} />
           </button>
 
           <button
+            type="button"
             onClick={toggleTheme}
-            className="px-2.5 py-1.5 rounded-xl bg-white dark:bg-[#303134] border border-gray-200 dark:border-[#5f6368] text-xs cursor-pointer"
+            className={headerBtn}
+            aria-label={isDark ? "Yorug' rejimga o'tish" : "Qorong'i rejimga o'tish"}
+            title={isDark ? "Yorug' rejim" : "Qorong'i rejim"}
           >
-            {isDark ? '☀️' : '🌙'}
+            {isDark ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
           </button>
         </div>
       </header>
 
       {/* Optional Admin Secret Key input bar */}
       {showKeyForm && (
-        <div className="bg-amber-50/90 dark:bg-amber-950/30 border-b border-amber-200 dark:border-amber-800/60 px-4 py-3">
+        <div className="bg-amber-50 dark:bg-amber-900/20 border-b border-amber-200 dark:border-amber-800/60 px-4 py-3">
           <form onSubmit={handleSaveAdminKey} className="max-w-3xl mx-auto flex flex-wrap items-center gap-2">
-            <KeyRound className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
-            <span className="text-xs font-medium text-amber-900 dark:text-amber-200">
+            <KeyRound className="w-4 h-4 text-amber-700 dark:text-amber-400 shrink-0" aria-hidden="true" />
+            <label htmlFor="admin-key-input" className="text-xs font-medium text-amber-900 dark:text-amber-200">
               Maxsus Admin Key (ixtiyoriy, agar serverda ADMIN_SECRET o'rnatilgan bo'lsa):
-            </span>
+            </label>
             <input
+              id="admin-key-input"
               type="password"
               value={keyInput}
               onChange={(e) => setKeyInput(e.target.value)}
               placeholder="X-Admin-Key kiriting..."
-              className="flex-1 min-w-[200px] px-3 py-1.5 text-xs rounded-lg bg-white dark:bg-[#202124] border border-amber-300 dark:border-amber-700 focus:outline-none"
+              className={`${FIELD} flex-1 min-w-[200px] w-auto! bg-white! dark:bg-[#202124]! border-amber-300! dark:border-amber-700!`}
             />
             <button
               type="submit"
-              className="px-3 py-1.5 rounded-lg bg-[#2D6A4F] text-white text-xs font-medium cursor-pointer"
+              className={`px-3.5 py-2 rounded-xl bg-[#2D6A4F] hover:bg-[#1B4332] text-white text-xs font-semibold cursor-pointer motion-safe:transition-colors ${FOCUS_RING}`}
             >
               Saqlash va tekshirish
             </button>
@@ -366,33 +545,48 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onBackToApp }) =
 
       {/* Error / Unauthorized State */}
       {error && (
-        <div className="max-w-xl mx-auto my-12 p-6 rounded-2xl bg-white dark:bg-[#202124] border border-red-200 dark:border-red-900/60 shadow-lg text-center">
-          <div className="w-12 h-12 rounded-2xl bg-red-100 dark:bg-red-950/60 text-red-600 dark:text-red-400 flex items-center justify-center mx-auto mb-4">
-            <Lock className="w-6 h-6" />
+        <div
+          role="alert"
+          className="w-[calc(100%-1.5rem)] max-w-xl mx-auto my-10 sm:my-14 p-6 rounded-2xl bg-white dark:bg-[#202124] border border-red-200 dark:border-red-900/60 shadow-lg text-center"
+        >
+          <div className="w-12 h-12 rounded-2xl bg-red-100 dark:bg-red-900/30 text-red-700 dark:text-red-400 flex items-center justify-center mx-auto mb-4">
+            <Lock className="w-6 h-6" aria-hidden="true" />
           </div>
-          <h2 className="text-lg font-bold text-gray-900 dark:text-white mb-2">
+          <h2 className="text-lg font-bold text-slate-900 dark:text-white mb-2">
             Admin Panelga kirish cheklangan
           </h2>
-          <p className="text-sm text-gray-600 dark:text-gray-300 mb-5">{error}</p>
+          <p className="text-sm text-slate-600 dark:text-slate-300 mb-5">{error}</p>
 
-          <div className="flex flex-col sm:flex-row items-center justify-center gap-3">
+          <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-center gap-2.5">
             {!isAuthenticated && (
               <button
+                type="button"
                 onClick={openLoginModal}
-                className="px-4 py-2 rounded-xl bg-[#2D6A4F] hover:bg-[#1B4332] text-white text-sm font-medium cursor-pointer"
+                className={`px-4 py-2.5 rounded-xl bg-[#2D6A4F] hover:bg-[#1B4332] text-white text-sm font-medium cursor-pointer ${FOCUS_RING}`}
               >
                 Google orqali kirish
               </button>
             )}
             <button
+              type="button"
+              onClick={() => fetchDashboard(days)}
+              disabled={loading}
+              className={`px-4 py-2.5 rounded-xl bg-slate-100 dark:bg-[#303134] hover:bg-slate-200 dark:hover:bg-[#3c4043] text-slate-800 dark:text-slate-100 text-sm font-medium cursor-pointer disabled:opacity-60 inline-flex items-center justify-center gap-1.5 ${FOCUS_RING}`}
+            >
+              <RefreshCw className={`w-4 h-4 ${loading ? 'motion-safe:animate-spin' : ''}`} aria-hidden="true" />
+              Qayta urinish
+            </button>
+            <button
+              type="button"
               onClick={() => setShowKeyForm(true)}
-              className="px-4 py-2 rounded-xl bg-gray-100 dark:bg-[#303134] hover:bg-gray-200 text-sm font-medium cursor-pointer"
+              className={`px-4 py-2.5 rounded-xl bg-slate-100 dark:bg-[#303134] hover:bg-slate-200 dark:hover:bg-[#3c4043] text-slate-800 dark:text-slate-100 text-sm font-medium cursor-pointer ${FOCUS_RING}`}
             >
               Admin Key kiritish
             </button>
             <button
+              type="button"
               onClick={onBackToApp}
-              className="px-4 py-2 rounded-xl border border-gray-300 dark:border-[#5f6368] text-sm font-medium cursor-pointer"
+              className={`px-4 py-2.5 rounded-xl border border-slate-300 dark:border-[#5f6368] text-slate-800 dark:text-slate-100 text-sm font-medium cursor-pointer hover:bg-slate-50 dark:hover:bg-white/5 ${FOCUS_RING}`}
             >
               Orqaga qaytish
             </button>
@@ -401,37 +595,35 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onBackToApp }) =
       )}
 
       {/* Loading skeleton */}
-      {loading && !data && !error && (
-        <div className="flex-1 flex flex-col items-center justify-center py-24 gap-3">
-          <div className="w-10 h-10 rounded-full border-3 border-[#2D6A4F] border-t-transparent animate-spin" />
-          <p className="text-sm text-gray-500 dark:text-gray-400">
-            Statistika va hisobotlar yuklanmoqda...
-          </p>
-        </div>
-      )}
+      {loading && !data && !error && <DashboardSkeleton />}
 
       {/* Main Dashboard Content */}
       {data && summary && (
-        <main className="flex-1 max-w-[1440px] w-full mx-auto px-3 sm:px-6 py-5 space-y-6">
+        <main className="flex-1 max-w-[1440px] w-full mx-auto px-3 sm:px-6 py-5 space-y-6" aria-busy={loading}>
           {/* Navigation Tabs */}
-          <div className="flex items-center gap-1.5 overflow-x-auto pb-1 border-b border-gray-200 dark:border-[#3c4043]">
-            {[
-              { id: 'overview', label: 'Umumiy & Diagrammalar', icon: BarChart3 },
-              { id: 'reports', label: 'Kunlik va Haftalik Hisobot', icon: Calendar },
-              { id: 'users', label: `Accountlar (${summary.total_users})`, icon: Users },
-              { id: 'devices', label: `Qurilmalar (${summary.total_devices})`, icon: Smartphone },
-              { id: 'sessions', label: 'Kirishlar Tarixi (Log)', icon: Activity },
-            ].map((tab) => {
+          <div
+            role="tablist"
+            aria-label="Admin bo'limlari"
+            className="flex items-center gap-1 overflow-x-auto border-b border-slate-200 dark:border-[#3c4043]"
+          >
+            {tabs.map((tab, idx) => {
               const Icon = tab.icon;
               const active = activeTab === tab.id;
               return (
                 <button
                   key={tab.id}
-                  onClick={() => setActiveTab(tab.id as AdminTab)}
-                  className={`px-4 py-2.5 rounded-t-xl text-xs sm:text-sm font-semibold flex items-center gap-2 whitespace-nowrap transition-all cursor-pointer border-b-2 ${
+                  type="button"
+                  role="tab"
+                  id={`admin-tab-${tab.id}`}
+                  aria-selected={active}
+                  aria-controls={`admin-panel-${tab.id}`}
+                  tabIndex={active ? 0 : -1}
+                  onClick={() => setActiveTab(tab.id)}
+                  onKeyDown={(e) => onTabKeyDown(e, idx)}
+                  className={`px-4 py-3 min-h-11 rounded-t-xl text-sm font-semibold flex items-center gap-2 whitespace-nowrap motion-safe:transition-colors cursor-pointer border-b-2 -mb-px focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#2D6A4F] dark:focus-visible:ring-[#52B788] ${
                     active
-                      ? 'border-[#2D6A4F] dark:border-[#74C69D] text-[#1B4332] dark:text-[#74C69D] bg-emerald-50/60 dark:bg-emerald-950/20'
-                      : 'border-transparent text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-gray-200 hover:bg-gray-100/60 dark:hover:bg-white/5'
+                      ? 'border-[#2D6A4F] dark:border-[#74C69D] text-[#1B4332] dark:text-[#74C69D] bg-emerald-50 dark:bg-emerald-900/20'
+                      : 'border-transparent text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-100 dark:hover:bg-white/5'
                   }`}
                 >
                   <Icon className="w-4 h-4" />
@@ -441,1158 +633,1054 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onBackToApp }) =
             })}
           </div>
 
-          {/* Top 6 KPI Summary Cards (Always visible on Overview & Reports) */}
-          {(activeTab === 'overview' || activeTab === 'reports') && (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-3.5">
-              {/* 1. Total Devices (Registered + Anonymous) */}
-              <div className="p-4 rounded-2xl bg-white dark:bg-[#202124] border border-gray-200/80 dark:border-[#3c4043] shadow-xs">
-                <div className="flex items-center justify-between mb-2">
-                  <span className="text-xs font-medium text-gray-500 dark:text-gray-400">
-                    Jami Qurilmalar
-                  </span>
-                  <div className="w-8 h-8 rounded-xl bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 flex items-center justify-center">
-                    <Smartphone className="w-4 h-4" />
-                  </div>
-                </div>
-                <div className="text-2xl font-bold text-gray-900 dark:text-white">
-                  {summary.total_devices}
-                </div>
-                <div className="mt-2 flex items-center gap-2 text-[11px]">
-                  <span className="px-1.5 py-0.5 rounded bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 font-medium">
-                    Accountli: {summary.registered_devices}
-                  </span>
-                  <span className="px-1.5 py-0.5 rounded bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-300 font-medium">
-                    Anonim: {summary.anonymous_devices}
-                  </span>
-                </div>
-              </div>
-
-              {/* 2. Today's Active Devices (DAU) */}
-              <div className="p-4 rounded-2xl bg-white dark:bg-[#202124] border border-gray-200/80 dark:border-[#3c4043] shadow-xs">
-                <div className="flex items-center justify-between mb-2">
-                  <span className="text-xs font-medium text-gray-500 dark:text-gray-400">
-                    Bugun Kirganlar (DAU)
-                  </span>
-                  <div className="w-8 h-8 rounded-xl bg-blue-100 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 flex items-center justify-center">
-                    <Activity className="w-4 h-4" />
-                  </div>
-                </div>
-                <div className="text-2xl font-bold text-gray-900 dark:text-white">
-                  {summary.dau.total} <span className="text-xs font-normal text-gray-500">qurilma</span>
-                </div>
-                <div className="mt-2 text-[11px] text-gray-500 dark:text-gray-400">
-                  Account: <b className="text-gray-800 dark:text-gray-200">{summary.dau.registered}</b> · Anonim:{' '}
-                  <b className="text-amber-600 dark:text-amber-400">{summary.dau.anonymous}</b> ({summary.today_sessions} sessiya)
-                </div>
-              </div>
-
-              {/* 3. Weekly Active Devices (WAU) */}
-              <div className="p-4 rounded-2xl bg-white dark:bg-[#202124] border border-gray-200/80 dark:border-[#3c4043] shadow-xs">
-                <div className="flex items-center justify-between mb-2">
-                  <span className="text-xs font-medium text-gray-500 dark:text-gray-400">
-                    Haftalik Faollar (7 kun)
-                  </span>
-                  <div className="w-8 h-8 rounded-xl bg-purple-100 dark:bg-purple-950/60 text-purple-700 dark:text-purple-300 flex items-center justify-center">
-                    <TrendingUp className="w-4 h-4" />
-                  </div>
-                </div>
-                <div className="text-2xl font-bold text-gray-900 dark:text-white">
-                  {summary.wau.total} <span className="text-xs font-normal text-gray-500">qurilma</span>
-                </div>
-                <div className="mt-2 text-[11px] text-gray-500 dark:text-gray-400">
-                  Account: <b className="text-gray-800 dark:text-gray-200">{summary.wau.registered}</b> · Anonim:{' '}
-                  <b className="text-amber-600 dark:text-amber-400">{summary.wau.anonymous}</b> (30 kunda: {summary.mau.total})
-                </div>
-              </div>
-
-              {/* 4. Registered Users (Accounts) */}
-              <div className="p-4 rounded-2xl bg-white dark:bg-[#202124] border border-gray-200/80 dark:border-[#3c4043] shadow-xs">
-                <div className="flex items-center justify-between mb-2">
-                  <span className="text-xs font-medium text-gray-500 dark:text-gray-400">
-                    Ro'yxatdan O'tganlar
-                  </span>
-                  <div className="w-8 h-8 rounded-xl bg-teal-100 dark:bg-teal-950/60 text-teal-700 dark:text-teal-300 flex items-center justify-center">
-                    <Users className="w-4 h-4" />
-                  </div>
-                </div>
-                <div className="text-2xl font-bold text-gray-900 dark:text-white">
-                  {summary.total_users} <span className="text-xs font-normal text-gray-500">account</span>
-                </div>
-                <div className="mt-2 text-[11px] text-gray-500 dark:text-gray-400">
-                  Bugun faol: <b>{summary.dau.active_users}</b> · Haftada: <b>{summary.wau.active_users}</b>
-                </div>
-              </div>
-
-              {/* 5. Today & Weekly Usage Duration */}
-              <div className="p-4 rounded-2xl bg-white dark:bg-[#202124] border border-gray-200/80 dark:border-[#3c4043] shadow-xs">
-                <div className="flex items-center justify-between mb-2">
-                  <span className="text-xs font-medium text-gray-500 dark:text-gray-400">
-                    Bugungi Foydalanish Vaqti
-                  </span>
-                  <div className="w-8 h-8 rounded-xl bg-amber-100 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300 flex items-center justify-center">
-                    <Clock className="w-4 h-4" />
-                  </div>
-                </div>
-                <div className="text-xl font-bold text-gray-900 dark:text-white truncate">
-                  {formatDuration(summary.today_duration_sec)}
-                </div>
-                <div className="mt-2 text-[11px] text-gray-500 dark:text-gray-400">
-                  7 kunda: <b>{formatDuration(summary.week_duration_sec)}</b>
-                </div>
-              </div>
-
-              {/* 6. Total Usage & Average Session */}
-              <div className="p-4 rounded-2xl bg-white dark:bg-[#202124] border border-gray-200/80 dark:border-[#3c4043] shadow-xs">
-                <div className="flex items-center justify-between mb-2">
-                  <span className="text-xs font-medium text-gray-500 dark:text-gray-400">
-                    O'rtacha Sessiya / Jami
-                  </span>
-                  <div className="w-8 h-8 rounded-xl bg-indigo-100 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 flex items-center justify-center">
-                    <Layers className="w-4 h-4" />
-                  </div>
-                </div>
-                <div className="text-xl font-bold text-gray-900 dark:text-white truncate">
-                  {formatDuration(summary.avg_session_duration_sec)}
-                </div>
-                <div className="mt-2 text-[11px] text-gray-500 dark:text-gray-400">
-                  Jami: <b>{formatDuration(summary.total_duration_sec)}</b> ({summary.total_sessions} kirish)
-                </div>
-              </div>
-            </div>
-          )}
-
-          {/* ================================================================ */}
-          {/* TAB 1: OVERVIEW & DIAGRAMS                                       */}
-          {/* ================================================================ */}
-          {activeTab === 'overview' && (
-            <div className="space-y-6">
-              {/* Row 1: Daily Active Devices Chart & Daily Usage Time Chart */}
-              <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-                {/* Chart 1: Daily Active Devices (Account vs Anonymous Stacked Bars) */}
-                <div className="p-5 rounded-2xl bg-white dark:bg-[#202124] border border-gray-200/80 dark:border-[#3c4043] shadow-xs flex flex-col justify-between">
-                  <div>
-                    <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
-                      <div>
-                        <h3 className="text-sm font-bold text-gray-900 dark:text-white">
-                          Kunlik Kirgan Qurilmalar Diagrammasi ({days} kun)
-                        </h3>
-                        <p className="text-xs text-gray-500 dark:text-gray-400">
-                          Har kuni nechta accountli va anonim qurilma foydalangani
-                        </p>
-                      </div>
-                      <div className="flex items-center gap-3 text-xs">
-                        <span className="flex items-center gap-1.5">
-                          <span className="w-2.5 h-2.5 rounded-xs bg-[#2D6A4F]" />
-                          <span>Accountli</span>
-                        </span>
-                        <span className="flex items-center gap-1.5">
-                          <span className="w-2.5 h-2.5 rounded-xs bg-[#F59E0B]" />
-                          <span>Anonim</span>
-                        </span>
-                      </div>
+          <div
+            role="tabpanel"
+            id={`admin-panel-${activeTab}`}
+            aria-labelledby={`admin-tab-${activeTab}`}
+            className="space-y-6 focus-visible:outline-none"
+          >
+            {/* Primary KPI row (Overview & Reports) */}
+            {(activeTab === 'overview' || activeTab === 'reports') && (
+              <section aria-label="Asosiy ko'rsatkichlar" className="space-y-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-4">
+                  <StatCard
+                    label="Bugun kirganlar"
+                    icon={Activity}
+                    tone="emerald"
+                    value={summary.dau.people}
+                    unit="kishi"
+                    tip={PERSON_TIP}
+                  >
+                    <SplitBar
+                      parts={[
+                        { value: summary.dau.accounts, className: SEG_ACCOUNT, label: 'Account' },
+                        { value: summary.dau.guests, className: SEG_GUEST, label: 'Mehmon' },
+                      ]}
+                    />
+                    <div>
+                      Account: <b className={TXT_ACCOUNT}>{summary.dau.accounts}</b> · Mehmon:{' '}
+                      <b className={TXT_GUEST}>{summary.dau.guests}</b>
                     </div>
+                    <div className="text-slate-500 dark:text-slate-400">
+                      {summary.dau.devices} qurilma · {summary.today_sessions} sessiya
+                    </div>
+                  </StatCard>
 
-                    {/* Bar Chart Container */}
-                    <div className="h-56 flex items-end gap-1.5 sm:gap-2 pt-6 pb-2 px-1 border-b border-gray-100 dark:border-[#303134]">
-                      {dailySeries.map((d) => {
-                        const total = d.active_devices || 0;
-                        const authCount = d.authenticated_devices || 0;
-                        const anonCount = d.anonymous_devices || 0;
-                        const heightPct = total > 0 ? Math.max(8, Math.round((total / maxDailyDevices) * 100)) : 3;
-                        const authPct = total > 0 ? Math.round((authCount / total) * 100) : 0;
-                        const anonPct = 100 - authPct;
+                  <StatCard
+                    label="Haftalik faollar (7 kun)"
+                    icon={TrendingUp}
+                    tone="blue"
+                    value={summary.wau.people}
+                    unit="kishi"
+                    tip={PERSON_TIP}
+                  >
+                    <SplitBar
+                      parts={[
+                        { value: summary.wau.accounts, className: SEG_ACCOUNT, label: 'Account' },
+                        { value: summary.wau.guests, className: SEG_GUEST, label: 'Mehmon' },
+                      ]}
+                    />
+                    <div>
+                      Account: <b className={TXT_ACCOUNT}>{summary.wau.accounts}</b> · Mehmon:{' '}
+                      <b className={TXT_GUEST}>{summary.wau.guests}</b>
+                    </div>
+                    <div className="text-slate-500 dark:text-slate-400">{summary.wau.devices} qurilma</div>
+                  </StatCard>
 
-                        return (
-                          <div
-                            key={d.date}
-                            className="flex-1 flex flex-col items-center group relative h-full justify-end"
-                          >
-                            {/* Hover Tooltip */}
-                            <div className="opacity-0 group-hover:opacity-100 pointer-events-none transition-opacity absolute -top-2 z-20 bg-gray-900 text-white text-[10px] rounded-lg px-2.5 py-1.5 whitespace-nowrap shadow-xl">
-                              <div className="font-bold">{d.date}</div>
-                              <div>Jami: {total} ta qurilma</div>
-                              <div className="text-emerald-300">Accountli: {authCount}</div>
-                              <div className="text-amber-300">Anonim: {anonCount}</div>
-                              <div>Vaqt: {formatDuration(d.total_duration_sec)}</div>
-                            </div>
+                  <StatCard
+                    label="Oylik faollar (30 kun)"
+                    icon={Calendar}
+                    tone="violet"
+                    value={summary.mau.people}
+                    unit="kishi"
+                    tip={PERSON_TIP}
+                  >
+                    <SplitBar
+                      parts={[
+                        { value: summary.mau.accounts, className: SEG_ACCOUNT, label: 'Account' },
+                        { value: summary.mau.guests, className: SEG_GUEST, label: 'Mehmon' },
+                      ]}
+                    />
+                    <div>
+                      Account: <b className={TXT_ACCOUNT}>{summary.mau.accounts}</b> · Mehmon:{' '}
+                      <b className={TXT_GUEST}>{summary.mau.guests}</b>
+                    </div>
+                    <div className="text-slate-500 dark:text-slate-400">{summary.mau.devices} qurilma</div>
+                  </StatCard>
 
-                            {/* Count label on top of bar */}
-                            {total > 0 && (
-                              <span className="text-[10px] font-semibold text-gray-600 dark:text-gray-300 mb-1">
-                                {total}
+                  <StatCard
+                    label="Jami foydalanuvchi"
+                    icon={Users}
+                    tone="teal"
+                    value={summary.total_people}
+                    unit="kishi"
+                    tip={PERSON_TIP}
+                  >
+                    <SplitBar
+                      parts={[
+                        { value: summary.total_users, className: SEG_ACCOUNT, label: 'Account' },
+                        { value: summary.anonymous_devices, className: SEG_GUEST, label: 'Mehmon' },
+                      ]}
+                    />
+                    <div>
+                      Account: <b className={TXT_ACCOUNT}>{summary.total_users}</b> · Mehmon:{' '}
+                      <b className={TXT_GUEST}>{summary.anonymous_devices}</b>
+                    </div>
+                    <div className="text-slate-500 dark:text-slate-400">{summary.total_devices} qurilma</div>
+                  </StatCard>
+
+                  <StatCard
+                    label="Foydalanish vaqti"
+                    icon={Clock}
+                    tone="amber"
+                    value={formatDuration(summary.today_duration_sec)}
+                    valueClass="text-2xl"
+                    tip="Bugun barcha foydalanuvchilar ilovada bo'lgan umumiy vaqt."
+                  >
+                    <div>
+                      Bugun · 7 kunda: <b className={TXT_TIME}>{formatDuration(summary.week_duration_sec)}</b>
+                    </div>
+                    <div className="text-slate-500 dark:text-slate-400">
+                      O'rtacha sessiya: {formatDuration(summary.avg_session_duration_sec)}
+                    </div>
+                  </StatCard>
+                </div>
+
+                {/* People vs devices explainer */}
+                <div className="rounded-xl border border-emerald-200 dark:border-emerald-900/60 bg-emerald-50 dark:bg-emerald-900/15 px-4 py-3 flex flex-wrap items-center gap-x-5 gap-y-2 text-xs text-emerald-900 dark:text-emerald-100">
+                  <span className="flex items-center gap-2 font-semibold">
+                    <Info className="w-4 h-4 shrink-0" aria-hidden="true" />
+                    Qanday sanaladi?
+                  </span>
+                  <span>
+                    <b>1 kishi</b> = 1 account yoki 1 loginsiz qurilma. Bir account ikki qurilmadan kirsa ham{' '}
+                    <b>1 kishi</b>.
+                  </span>
+                  <span>
+                    <b>Qurilmalar</b> alohida ko'rsatiladi, kishi soniga qo'shilmaydi.
+                  </span>
+                  <Legend
+                    items={[
+                      { label: 'Account', swatch: SEG_ACCOUNT },
+                      { label: 'Mehmon (loginsiz)', swatch: SEG_GUEST },
+                    ]}
+                  />
+                </div>
+              </section>
+            )}
+
+            {/* ================================================================ */}
+            {/* TAB 1: OVERVIEW & DIAGRAMS                                       */}
+            {/* ================================================================ */}
+            {activeTab === 'overview' && (
+              <div className="space-y-6">
+                {/* Secondary metrics */}
+                <section aria-label="Qo'shimcha ko'rsatkichlar" className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-3">
+                  <MiniStat
+                    label="Hozir faol"
+                    icon={Activity}
+                    tone="emerald"
+                    value={`${summary.online_now_people} kishi`}
+                    sub={`${summary.online_now_devices} qurilma`}
+                  />
+                  <MiniStat
+                    label="Accountlar"
+                    icon={UserCheck}
+                    tone="teal"
+                    value={`${summary.total_users} ta`}
+                    sub={`Bugun ${summary.dau.accounts} · Hafta ${summary.wau.accounts} · Oy ${summary.mau.accounts}`}
+                    tip="Google yoki email orqali ro'yxatdan o'tgan foydalanuvchilar."
+                  />
+                  <MiniStat
+                    label="Mehmonlar"
+                    icon={UserX}
+                    tone="amber"
+                    value={`${summary.anonymous_devices} ta`}
+                    sub={`Bugun ${summary.dau.guests} · Hafta ${summary.wau.guests} · Oy ${summary.mau.guests}`}
+                    tip="Login qilmagan qurilmalar. Har bir loginsiz qurilma 1 kishi hisoblanadi."
+                  />
+                  <MiniStat
+                    label="Qurilmalar"
+                    icon={Smartphone}
+                    tone="slate"
+                    value={`${summary.total_devices} ta`}
+                    sub={`Bugun ${summary.dau.devices} · Hafta ${summary.wau.devices} · Oy ${summary.mau.devices}`}
+                    tip={DEVICE_TIP}
+                  />
+                  <MiniStat
+                    label="O'rtacha sessiya"
+                    icon={Layers}
+                    tone="violet"
+                    value={formatDuration(summary.avg_session_duration_sec)}
+                    sub={`${summary.total_sessions} kirish`}
+                  />
+                  <MiniStat
+                    label="Jami vaqt"
+                    icon={Clock}
+                    tone="blue"
+                    value={formatDuration(summary.total_duration_sec)}
+                    sub="Barcha vaqt davomida"
+                  />
+                </section>
+
+                {/* Row 1: people chart & usage-time chart */}
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+                  <Card className="p-4 sm:p-5">
+                    <CardHeader
+                      title={`Kunlik kirgan odamlar (${days} kun)`}
+                      tip={PERSON_TIP}
+                      subtitle="Har kuni nechta kishi kirgani (bir kishi = bir marta, necha marta kirmasin)"
+                      right={
+                        <Legend
+                          items={[
+                            { label: 'Account', swatch: SEG_ACCOUNT },
+                            { label: 'Mehmon (loginsiz)', swatch: SEG_GUEST },
+                          ]}
+                        />
+                      }
+                    />
+                    <BarChart
+                      data={peopleChart}
+                      emptyTitle="Bu davrda faollik yo'q"
+                      emptyText="Tanlangan kunlarda hech kim kirmagan. Boshqa davrni tanlab ko'ring."
+                    />
+                  </Card>
+
+                  <Card className="p-4 sm:p-5">
+                    <CardHeader
+                      title={`Kunlik foydalanish vaqti (${days} kun)`}
+                      subtitle="Foydalanuvchilar har kuni jami qancha vaqt ilovada bo'lgani (daqiqada)"
+                      right={
+                        <Badge tone="blue" icon={Clock}>
+                          7 kunlik jami: {formatDuration(summary.week_duration_sec)}
+                        </Badge>
+                      }
+                    />
+                    <BarChart
+                      data={durationChart}
+                      formatTick={(v) => (v >= 60 ? `${+(v / 60).toFixed(1)} soat` : `${v} d`)}
+                      emptyTitle="Bu davrda vaqt qayd etilmagan"
+                      emptyText="Sessiyalar bo'lganda bu yerda kunlik vaqt ko'rinadi."
+                    />
+                  </Card>
+                </div>
+
+                {/* Row 2: weekly, devices split + platforms, top models + storage */}
+                <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
+                  <Card className="p-4 sm:p-5">
+                    <CardHeader
+                      title="Haftalik dinamika (oxirgi 8 hafta)"
+                      subtitle="Har haftada nechta kishi kirgani va qancha vaqt ishlagani"
+                    />
+                    {weeklySeries.length === 0 ? (
+                      <EmptyState compact title="Haftalik ma'lumot yo'q" />
+                    ) : (
+                      <ul className="space-y-3.5">
+                        {weeklySeries.map((w) => (
+                          <li key={w.week_start} className="space-y-1.5">
+                            <div className="flex items-center justify-between gap-2 text-xs">
+                              <span className="font-medium text-slate-800 dark:text-slate-200">{w.label}</span>
+                              <span className="text-slate-600 dark:text-slate-300 tabular-nums">
+                                <b>{w.active_people}</b> kishi · <b>{formatDuration(w.total_duration_sec)}</b>
                               </span>
-                            )}
-
-                            {/* Stacked Bar */}
-                            <div
-                              style={{ height: `${heightPct}%` }}
-                              className={`w-full max-w-[32px] rounded-t-md overflow-hidden flex flex-col justify-end transition-all ${
-                                total === 0 ? 'bg-gray-200 dark:bg-[#303134]' : ''
-                              }`}
-                            >
-                              {anonCount > 0 && (
-                                <div
-                                  style={{ height: `${anonPct}%` }}
-                                  className="w-full bg-[#F59E0B] transition-all"
-                                />
-                              )}
-                              {authCount > 0 && (
-                                <div
-                                  style={{ height: `${authPct}%` }}
-                                  className="w-full bg-[#2D6A4F] dark:bg-[#52B788] transition-all"
-                                />
-                              )}
                             </div>
-                          </div>
-                        );
-                      })}
+                            <SplitBar
+                              height="h-2.5"
+                              scaleMax={maxWeeklyDevices}
+                              parts={[
+                                { value: w.active_accounts || 0, className: SEG_ACCOUNT, label: 'Account' },
+                                { value: w.active_guests || 0, className: SEG_GUEST, label: 'Mehmon' },
+                              ]}
+                            />
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                    <div className="mt-4">
+                      <Legend
+                        items={[
+                          { label: 'Account', swatch: SEG_ACCOUNT },
+                          { label: 'Mehmon', swatch: SEG_GUEST },
+                        ]}
+                      />
                     </div>
+                  </Card>
 
-                    {/* X-axis Date Labels */}
-                    <div className="flex items-center gap-1.5 sm:gap-2 mt-2 px-1">
-                      {dailySeries.map((d, idx) => {
-                        const showLabel =
-                          dailySeries.length <= 14 || idx % Math.ceil(dailySeries.length / 10) === 0 || idx === dailySeries.length - 1;
-                        return (
-                          <div key={d.date} className="flex-1 text-center">
-                            <span className="text-[10px] text-gray-500 dark:text-gray-400">
-                              {showLabel ? d.date.slice(5) : ''}
-                            </span>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </div>
-                </div>
-
-                {/* Chart 2: Daily Usage Duration (Minutes) */}
-                <div className="p-5 rounded-2xl bg-white dark:bg-[#202124] border border-gray-200/80 dark:border-[#3c4043] shadow-xs flex flex-col justify-between">
-                  <div>
-                    <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
-                      <div>
-                        <h3 className="text-sm font-bold text-gray-900 dark:text-white">
-                          Kunlik Foydalanish Vaqti Diagrammasi ({days} kun)
-                        </h3>
-                        <p className="text-xs text-gray-500 dark:text-gray-400">
-                          Foydalanuvchilar har kuni jami qancha vaqt ilovada bo'lgani
-                        </p>
-                      </div>
-                      <span className="text-xs font-semibold text-blue-600 dark:text-blue-400">
-                        7 kunlik jami: {formatDuration(summary.week_duration_sec)}
-                      </span>
-                    </div>
-
-                    <div className="h-56 flex items-end gap-1.5 sm:gap-2 pt-6 pb-2 px-1 border-b border-gray-100 dark:border-[#303134]">
-                      {dailySeries.map((d) => {
-                        const mins = Math.round((d.total_duration_sec || 0) / 60);
-                        const sec = d.total_duration_sec || 0;
-                        const heightPct =
-                          sec > 0
-                            ? Math.max(10, Math.round((Math.ceil(sec / 60) / maxDailyDurationMin) * 100))
-                            : 3;
-
-                        return (
-                          <div
-                            key={d.date}
-                            className="flex-1 flex flex-col items-center group relative h-full justify-end"
-                          >
-                            <div className="opacity-0 group-hover:opacity-100 pointer-events-none transition-opacity absolute -top-2 z-20 bg-gray-900 text-white text-[10px] rounded-lg px-2.5 py-1.5 whitespace-nowrap shadow-xl">
-                              <div className="font-bold">{d.date}</div>
-                              <div>Jami vaqt: {formatDuration(sec)}</div>
-                              <div>Sessiyalar: {d.sessions_count} ta</div>
-                              <div>Yangi qurilmalar: +{d.new_devices}</div>
+                  <Card className="p-4 sm:p-5 space-y-5">
+                    <div>
+                      <CardHeader
+                        title="Accountli va mehmon qurilmalar"
+                        tip={DEVICE_TIP}
+                        subtitle="Bu yerda birlik qurilma (kishi emas): login qilganlar va loginsiz ishlatayotganlar"
+                      />
+                      {summary.total_devices === 0 ? (
+                        <EmptyState compact icon={Smartphone} title="Hali qurilmalar qayd etilmagan" />
+                      ) : (
+                        (() => {
+                          const total = Math.max(1, summary.total_devices);
+                          const regPct = Math.round((summary.registered_devices / total) * 100);
+                          const anonPct = 100 - regPct;
+                          return (
+                            <div className="space-y-3">
+                              <SplitBar
+                                height="h-3.5"
+                                parts={[
+                                  { value: summary.registered_devices, className: SEG_ACCOUNT, label: 'Accountli' },
+                                  { value: summary.anonymous_devices, className: SEG_GUEST, label: 'Anonim' },
+                                ]}
+                              />
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <Badge tone="emerald" icon={UserCheck}>
+                                  Accountli: {summary.registered_devices} ta ({regPct}%)
+                                </Badge>
+                                <Badge tone="amber" icon={UserX}>
+                                  Anonim: {summary.anonymous_devices} ta ({anonPct}%)
+                                </Badge>
+                              </div>
                             </div>
-
-                            {sec > 0 && (
-                              <span className="text-[10px] font-semibold text-blue-600 dark:text-blue-400 mb-1">
-                                {mins > 0 ? `${mins}d` : `${sec}s`}
-                              </span>
-                            )}
-
-                            <div
-                              style={{ height: `${heightPct}%` }}
-                              className={`w-full max-w-[32px] rounded-t-md transition-all ${
-                                sec > 0
-                                  ? 'bg-gradient-to-t from-blue-600 to-sky-400 dark:from-blue-500 dark:to-cyan-300'
-                                  : 'bg-gray-200 dark:bg-[#303134]'
-                              }`}
-                            />
-                          </div>
-                        );
-                      })}
+                          );
+                        })()
+                      )}
                     </div>
 
-                    <div className="flex items-center gap-1.5 sm:gap-2 mt-2 px-1">
-                      {dailySeries.map((d, idx) => {
-                        const showLabel =
-                          dailySeries.length <= 14 || idx % Math.ceil(dailySeries.length / 10) === 0 || idx === dailySeries.length - 1;
-                        return (
-                          <div key={d.date} className="flex-1 text-center">
-                            <span className="text-[10px] text-gray-500 dark:text-gray-400">
-                              {showLabel ? d.date.slice(5) : ''}
-                            </span>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              {/* Row 2: Weekly Diagram & Platform / Anonymous vs Account Breakdown */}
-              <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
-                {/* Weekly Report Diagram (Last 8 weeks) */}
-                <div className="p-5 rounded-2xl bg-white dark:bg-[#202124] border border-gray-200/80 dark:border-[#3c4043] shadow-xs">
-                  <h3 className="text-sm font-bold text-gray-900 dark:text-white mb-1">
-                    Haftalik Dinamika (Oxirgi 8 hafta)
-                  </h3>
-                  <p className="text-xs text-gray-500 dark:text-gray-400 mb-4">
-                    Har haftada nechta qurilma kirgani va qancha vaqt ishlagani
-                  </p>
-
-                  <div className="space-y-3">
-                    {weeklySeries.slice(-6).map((w) => {
-                      const pct = Math.min(100, Math.round((w.active_devices / maxWeeklyDevices) * 100));
-                      return (
-                        <div key={w.week_start} className="space-y-1">
-                          <div className="flex items-center justify-between text-xs">
-                            <span className="font-medium text-gray-700 dark:text-gray-300">
-                              {w.label}
-                            </span>
-                            <span className="text-gray-600 dark:text-gray-400">
-                              <b>{w.active_devices}</b> qurilma · <b>{formatDuration(w.total_duration_sec)}</b>
-                            </span>
-                          </div>
-                          <div className="w-full h-2.5 rounded-full bg-gray-100 dark:bg-[#303134] overflow-hidden">
-                            <div
-                              style={{ width: `${Math.max(w.active_devices > 0 ? 6 : 0, pct)}%` }}
-                              className="h-full rounded-full bg-gradient-to-r from-[#1B4332] to-[#52B788]"
-                            />
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                {/* Platform & Account vs Anonymous Breakdown */}
-                <div className="p-5 rounded-2xl bg-white dark:bg-[#202124] border border-gray-200/80 dark:border-[#3c4043] shadow-xs space-y-5">
-                  <div>
-                    <h3 className="text-sm font-bold text-gray-900 dark:text-white mb-1">
-                      Accountli va Anonim Qurilmalar Nisbati
-                    </h3>
-                    <p className="text-xs text-gray-500 dark:text-gray-400 mb-3">
-                      Login qilganlar va login qilmasdan (anonim) ishlatayotganlar
-                    </p>
-
-                    {(() => {
-                      const total = Math.max(1, summary.total_devices);
-                      const regPct = Math.round((summary.registered_devices / total) * 100);
-                      const anonPct = 100 - regPct;
-                      return (
-                        <div className="space-y-2">
-                          <div className="h-4 w-full rounded-full bg-gray-100 dark:bg-[#303134] overflow-hidden flex">
-                            <div
-                              style={{ width: `${regPct}%` }}
-                              className="bg-[#2D6A4F] h-full transition-all"
-                              title={`Accountli: ${summary.registered_devices}`}
-                            />
-                            <div
-                              style={{ width: `${anonPct}%` }}
-                              className="bg-amber-500 h-full transition-all"
-                              title={`Anonim: ${summary.anonymous_devices}`}
-                            />
-                          </div>
-                          <div className="flex items-center justify-between text-xs">
-                            <span className="flex items-center gap-1.5 text-emerald-700 dark:text-emerald-300 font-medium">
-                              <UserCheck className="w-3.5 h-3.5" />
-                              Accountli: {summary.registered_devices} ta ({regPct}%)
-                            </span>
-                            <span className="flex items-center gap-1.5 text-amber-600 dark:text-amber-400 font-medium">
-                              <UserX className="w-3.5 h-3.5" />
-                              Anonim: {summary.anonymous_devices} ta ({anonPct}%)
-                            </span>
-                          </div>
-                        </div>
-                      );
-                    })()}
-                  </div>
-
-                  <div className="pt-3 border-t border-gray-100 dark:border-[#303134]">
-                    <h4 className="text-xs font-bold uppercase tracking-wider text-gray-500 dark:text-gray-400 mb-3">
-                      Platformalar bo'yicha (Android / Web)
-                    </h4>
-                    <div className="space-y-2.5">
+                    <div className="pt-4 border-t border-slate-100 dark:border-[#2c2d30]">
+                      <h4 className="text-xs font-semibold uppercase tracking-wide text-slate-600 dark:text-slate-300 mb-3">
+                        Platformalar bo'yicha (Android / Web)
+                      </h4>
                       {(data.breakdowns?.platforms || []).length === 0 ? (
-                        <p className="text-xs text-gray-400">Hali qurilmalar qayd etilmagan</p>
+                        <EmptyState compact icon={Globe} title="Hali qurilmalar qayd etilmagan" />
                       ) : (
-                        (data.breakdowns?.platforms || []).map((p: any) => (
-                          <div
-                            key={p.platform}
-                            className="flex items-center justify-between p-2.5 rounded-xl bg-gray-50 dark:bg-[#28292c]"
-                          >
-                            <div className="flex items-center gap-2.5">
-                              {p.platform === 'android' ? (
-                                <Smartphone className="w-4 h-4 text-emerald-600" />
-                              ) : (
-                                <Globe className="w-4 h-4 text-blue-500" />
-                              )}
-                              <div>
-                                <div className="text-xs font-bold capitalize text-gray-900 dark:text-white">
-                                  {p.platform}
-                                </div>
-                                <div className="text-[11px] text-gray-500">
-                                  Accountli: {p.registered_count} · Anonim: {p.anonymous_count}
+                        <ul className="space-y-2.5">
+                          {(data.breakdowns?.platforms || []).map((p: any) => (
+                            <li
+                              key={p.platform}
+                              className="flex items-center justify-between gap-3 p-3 rounded-xl bg-slate-50 dark:bg-[#28292c] border border-slate-100 dark:border-[#2c2d30]"
+                            >
+                              <div className="flex items-center gap-2.5 min-w-0">
+                                <PlatformIcon platform={p.platform} />
+                                <div className="min-w-0">
+                                  <div className="text-sm font-semibold capitalize text-slate-900 dark:text-white">
+                                    {p.platform}
+                                  </div>
+                                  <div className={TABLE.muted}>
+                                    Accountli: {p.registered_count} · Anonim: {p.anonymous_count}
+                                  </div>
                                 </div>
                               </div>
-                            </div>
-                            <div className="text-right">
-                              <div className="text-xs font-bold text-gray-900 dark:text-white">
-                                {p.devices_count} ta qurilma
+                              <div className="text-right shrink-0">
+                                <div className="text-sm font-semibold text-slate-900 dark:text-white tabular-nums">
+                                  {p.devices_count} ta qurilma
+                                </div>
+                                <div className={TABLE.muted}>{formatDuration(p.total_duration_sec)}</div>
                               </div>
-                              <div className="text-[11px] text-gray-500">
-                                {formatDuration(p.total_duration_sec)}
-                              </div>
-                            </div>
-                          </div>
-                        ))
+                            </li>
+                          ))}
+                        </ul>
                       )}
                     </div>
-                  </div>
-                </div>
+                  </Card>
 
-                {/* Top Device Models & Cloud Storage Metrics */}
-                <div className="p-5 rounded-2xl bg-white dark:bg-[#202124] border border-gray-200/80 dark:border-[#3c4043] shadow-xs flex flex-col justify-between">
-                  <div>
-                    <h3 className="text-sm font-bold text-gray-900 dark:text-white mb-1">
-                      Top Qurilma Modellari
-                    </h3>
-                    <p className="text-xs text-gray-500 dark:text-gray-400 mb-3">
-                      Qaysi telefon va brauzerlardan eng ko'p kirilgan
-                    </p>
-
-                    <div className="space-y-2 max-h-52 overflow-y-auto pr-1">
+                  <Card className="p-4 sm:p-5 flex flex-col">
+                    <CardHeader
+                      title="Top qurilma modellari"
+                      subtitle="Qaysi telefon va brauzerlardan eng ko'p kirilgan"
+                      icon={Trophy}
+                    />
+                    <div className="flex-1">
                       {(data.breakdowns?.top_models || []).length === 0 ? (
-                        <p className="text-xs text-gray-400 py-4">Ma'lumot yo'q</p>
+                        <EmptyState compact icon={Smartphone} title="Ma'lumot yo'q" />
                       ) : (
-                        (data.breakdowns?.top_models || []).map((m: any, idx: number) => (
-                          <div
-                            key={`${m.device_model}-${idx}`}
-                            className="flex items-center justify-between text-xs py-1.5 border-b border-gray-100 dark:border-[#303134] last:border-0"
-                          >
-                            <div className="flex items-center gap-2 truncate pr-2">
-                              <span className="w-5 h-5 rounded-full bg-gray-100 dark:bg-[#303134] text-gray-600 dark:text-gray-300 flex items-center justify-center text-[10px] font-bold shrink-0">
-                                {idx + 1}
-                              </span>
-                              <span className="font-medium text-gray-800 dark:text-gray-200 truncate">
-                                {m.device_model}
-                              </span>
-                            </div>
-                            <div className="text-right shrink-0">
-                              <span className="font-bold text-gray-900 dark:text-white">
-                                {m.devices_count} ta
-                              </span>
-                              <span className="text-[11px] text-gray-400 ml-1.5">
-                                ({formatDuration(m.total_duration_sec)})
-                              </span>
-                            </div>
-                          </div>
-                        ))
+                        <ol className="max-h-60 overflow-y-auto pr-1 divide-y divide-slate-100 dark:divide-[#2c2d30]">
+                          {(data.breakdowns?.top_models || []).map((m: any, idx: number) => (
+                            <li key={`${m.device_model}-${idx}`} className="flex items-center justify-between gap-2 text-sm py-2">
+                              <div className="flex items-center gap-2.5 min-w-0">
+                                <span className="w-6 h-6 rounded-full bg-slate-100 dark:bg-[#303134] text-slate-700 dark:text-slate-300 flex items-center justify-center text-[11px] font-bold shrink-0 tabular-nums">
+                                  {idx + 1}
+                                </span>
+                                <span className="font-medium text-slate-800 dark:text-slate-200 truncate">
+                                  {m.device_model}
+                                </span>
+                              </div>
+                              <div className="text-right shrink-0 tabular-nums">
+                                <span className="font-semibold text-slate-900 dark:text-white">{m.devices_count} ta</span>
+                                <span className="text-xs text-slate-500 dark:text-slate-400 ml-1.5">
+                                  ({formatDuration(m.total_duration_sec)})
+                                </span>
+                              </div>
+                            </li>
+                          ))}
+                        </ol>
                       )}
                     </div>
-                  </div>
 
-                  {/* Cloud Notes & Images Storage Summary (No private content!) */}
-                  <div className="mt-4 pt-3 border-t border-gray-100 dark:border-[#303134] grid grid-cols-2 gap-2.5">
-                    <div className="p-2.5 rounded-xl bg-gray-50 dark:bg-[#28292c] flex items-center gap-2.5">
-                      <FileText className="w-4 h-4 text-[#2D6A4F] shrink-0" />
-                      <div>
-                        <div className="text-[11px] text-gray-500">Jami Qaydlar</div>
-                        <div className="text-sm font-bold text-gray-900 dark:text-white">
-                          {summary.total_notes} ta
-                        </div>
-                      </div>
+                    {/* Cloud Notes & Images Storage Summary (No private content!) */}
+                    <div className="mt-4 pt-4 border-t border-slate-100 dark:border-[#2c2d30] grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      <MiniStat
+                        label="Jami qaydlar"
+                        icon={FileText}
+                        tone="emerald"
+                        value={`${summary.total_notes} ta`}
+                      />
+                      <MiniStat
+                        label="Rasmlar hajmi"
+                        icon={HardDrive}
+                        tone="blue"
+                        value={formatBytes(summary.total_image_bytes)}
+                        sub={`${summary.total_images} ta rasm`}
+                      />
                     </div>
-                    <div className="p-2.5 rounded-xl bg-gray-50 dark:bg-[#28292c] flex items-center gap-2.5">
-                      <HardDrive className="w-4 h-4 text-blue-500 shrink-0" />
-                      <div>
-                        <div className="text-[11px] text-gray-500">Rasmlar Hajmi</div>
-                        <div className="text-sm font-bold text-gray-900 dark:text-white">
-                          {formatBytes(summary.total_image_bytes)} ({summary.total_images})
-                        </div>
-                      </div>
-                    </div>
-                  </div>
+                  </Card>
                 </div>
               </div>
-            </div>
-          )}
+            )}
 
-          {/* ================================================================ */}
-          {/* TAB 2: DAILY & WEEKLY REPORTS                                    */}
-          {/* ================================================================ */}
-          {activeTab === 'reports' && (
-            <div className="space-y-6">
-              {/* Weekly Report Table */}
-              <div className="rounded-2xl bg-white dark:bg-[#202124] border border-gray-200/80 dark:border-[#3c4043] shadow-xs overflow-hidden">
-                <div className="p-4 sm:p-5 border-b border-gray-200 dark:border-[#3c4043] flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <h3 className="text-base font-bold text-gray-900 dark:text-white">
-                      Haftalik Hisobot (Oxirgi 8 hafta)
-                    </h3>
-                    <p className="text-xs text-gray-500 dark:text-gray-400">
-                      Har hafta kirgan qurilmalar (accountli va anonim), sessiyalar soni va jami foydalanish vaqti
-                    </p>
-                  </div>
-                </div>
-                <div className="overflow-x-auto">
-                  <table className="w-full text-left border-collapse text-xs sm:text-sm">
-                    <thead>
-                      <tr className="bg-gray-50 dark:bg-[#28292c] text-gray-500 dark:text-gray-400 text-xs uppercase">
-                        <th className="py-3 px-4 font-semibold">Hafta oralig'i</th>
-                        <th className="py-3 px-4 font-semibold">Jami faol qurilma</th>
-                        <th className="py-3 px-4 font-semibold">Accountli qurilma</th>
-                        <th className="py-3 px-4 font-semibold">Anonim qurilma</th>
-                        <th className="py-3 px-4 font-semibold">Faol Accountlar</th>
-                        <th className="py-3 px-4 font-semibold">Kirishlar (Sessiya)</th>
-                        <th className="py-3 px-4 font-semibold">Jami foydalanish vaqti</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-gray-100 dark:divide-[#303134]">
-                      {[...weeklySeries].reverse().map((w, idx) => (
-                        <tr
-                          key={w.week_start}
-                          className="hover:bg-gray-50/80 dark:hover:bg-white/5 transition-colors"
-                        >
-                          <td className="py-3 px-4 font-medium text-gray-900 dark:text-white">
-                            {w.week_start} — {w.week_end}
-                            {idx === 0 && (
-                              <span className="ml-2 px-2 py-0.5 text-[10px] rounded-full bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300 font-semibold">
-                                Joriy hafta
-                              </span>
-                            )}
-                          </td>
-                          <td className="py-3 px-4 font-bold text-gray-900 dark:text-white">
-                            {w.active_devices} ta
-                          </td>
-                          <td className="py-3 px-4 text-emerald-700 dark:text-emerald-400 font-medium">
-                            {w.authenticated_devices} ta
-                          </td>
-                          <td className="py-3 px-4 text-amber-600 dark:text-amber-400 font-medium">
-                            {w.anonymous_devices} ta
-                          </td>
-                          <td className="py-3 px-4">{w.active_users} ta</td>
-                          <td className="py-3 px-4">{w.sessions_count} marta</td>
-                          <td className="py-3 px-4 font-semibold text-blue-600 dark:text-blue-400">
-                            {formatDuration(w.total_duration_sec)}
-                          </td>
+            {/* ================================================================ */}
+            {/* TAB 2: DAILY & WEEKLY REPORTS                                    */}
+            {/* ================================================================ */}
+            {activeTab === 'reports' && (
+              <div className="space-y-6">
+                {/* Weekly Report Table */}
+                <Card className="overflow-hidden">
+                  <CardHeader
+                    bordered
+                    title="Haftalik hisobot (oxirgi 8 hafta)"
+                    subtitle="Har hafta kirgan noyob odamlar (accountli va mehmon), ularning qurilmalari, sessiyalar soni va foydalanish vaqti"
+                  />
+                  <TableScroll label="Haftalik hisobot jadvali">
+                    <table className={TABLE.table}>
+                      <thead>
+                        <tr>
+                          <th scope="col" className={TABLE.th}>Hafta oralig'i</th>
+                          <th scope="col" className={TABLE.th} title={PERSON_TIP}>Jami kishi</th>
+                          <th scope="col" className={TABLE.th}>Accountli</th>
+                          <th scope="col" className={TABLE.th}>Mehmon</th>
+                          <th scope="col" className={TABLE.th} title={DEVICE_TIP}>Qurilmalar</th>
+                          <th scope="col" className={TABLE.th}>Kirishlar (Sessiya)</th>
+                          <th scope="col" className={TABLE.th}>Jami foydalanish vaqti</th>
                         </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              </div>
+                      </thead>
+                      <tbody>
+                        {weeklySeries.length === 0 ? (
+                          <tr>
+                            <td colSpan={7}>
+                              <EmptyState compact title="Haftalik ma'lumot yo'q" />
+                            </td>
+                          </tr>
+                        ) : (
+                          [...weeklySeries].reverse().map((w, idx) => (
+                            <tr key={w.week_start} className={TABLE.tr}>
+                              <td className={`${TABLE.td} font-medium text-slate-900 dark:text-white whitespace-nowrap`}>
+                                {w.week_start} — {w.week_end}
+                                {idx === 0 && (
+                                  <Badge tone="emerald" className="ml-2">
+                                    Joriy hafta
+                                  </Badge>
+                                )}
+                              </td>
+                              <td className={`${TABLE.td} font-bold text-slate-900 dark:text-white tabular-nums`}>
+                                {w.active_people} ta
+                              </td>
+                              <td className={`${TABLE.td} ${TXT_ACCOUNT} font-medium tabular-nums`}>
+                                {w.active_accounts} ta
+                              </td>
+                              <td className={`${TABLE.td} ${TXT_GUEST} font-medium tabular-nums`}>
+                                {w.active_guests} ta
+                              </td>
+                              <td className={`${TABLE.td} tabular-nums`}>{w.active_devices} ta</td>
+                              <td className={`${TABLE.td} tabular-nums`}>{w.sessions_count} marta</td>
+                              <td className={`${TABLE.td} font-semibold ${TXT_TIME} whitespace-nowrap`}>
+                                {formatDuration(w.total_duration_sec)}
+                              </td>
+                            </tr>
+                          ))
+                        )}
+                      </tbody>
+                    </table>
+                  </TableScroll>
+                </Card>
 
-              {/* Daily Report Table */}
-              <div className="rounded-2xl bg-white dark:bg-[#202124] border border-gray-200/80 dark:border-[#3c4043] shadow-xs overflow-hidden">
-                <div className="p-4 sm:p-5 border-b border-gray-200 dark:border-[#3c4043] flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <h3 className="text-base font-bold text-gray-900 dark:text-white">
-                      Kunlik Batafsil Hisobot (Oxirgi {days} kun)
-                    </h3>
-                    <p className="text-xs text-gray-500 dark:text-gray-400">
-                      Toshkent vaqti (UTC+5) bo'yicha har kunlik kirishlar va foydalanish davomiyligi
-                    </p>
-                  </div>
-                </div>
-                <div className="overflow-x-auto">
-                  <table className="w-full text-left border-collapse text-xs sm:text-sm">
-                    <thead>
-                      <tr className="bg-gray-50 dark:bg-[#28292c] text-gray-500 dark:text-gray-400 text-xs uppercase">
-                        <th className="py-3 px-4 font-semibold">Sana</th>
-                        <th className="py-3 px-4 font-semibold">Jami Qurilma</th>
-                        <th className="py-3 px-4 font-semibold">Accountli</th>
-                        <th className="py-3 px-4 font-semibold">Anonim</th>
-                        <th className="py-3 px-4 font-semibold">Yangi Qurilma</th>
-                        <th className="py-3 px-4 font-semibold">Yangi Account</th>
-                        <th className="py-3 px-4 font-semibold">Sessiyalar</th>
-                        <th className="py-3 px-4 font-semibold">Foydalanish Vaqti</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-gray-100 dark:divide-[#303134]">
-                      {[...dailySeries].reverse().map((d, idx) => (
-                        <tr
-                          key={d.date}
-                          className="hover:bg-gray-50/80 dark:hover:bg-white/5 transition-colors"
-                        >
-                          <td className="py-3 px-4 font-medium text-gray-900 dark:text-white">
-                            {d.date}
-                            {idx === 0 && (
-                              <span className="ml-2 px-2 py-0.5 text-[10px] rounded-full bg-blue-100 dark:bg-blue-950 text-blue-700 dark:text-blue-300 font-semibold">
-                                Bugun
-                              </span>
-                            )}
-                          </td>
-                          <td className="py-3 px-4 font-bold">{d.active_devices} ta</td>
-                          <td className="py-3 px-4 text-emerald-700 dark:text-emerald-400 font-medium">
-                            {d.authenticated_devices} ta
-                          </td>
-                          <td className="py-3 px-4 text-amber-600 dark:text-amber-400 font-medium">
-                            {d.anonymous_devices} ta
-                          </td>
-                          <td className="py-3 px-4">
-                            {d.new_devices > 0 ? (
-                              <span className="text-emerald-600 font-semibold">+{d.new_devices}</span>
-                            ) : (
-                              '0'
-                            )}
-                          </td>
-                          <td className="py-3 px-4">
-                            {d.new_users > 0 ? (
-                              <span className="text-teal-600 font-semibold">+{d.new_users}</span>
-                            ) : (
-                              '0'
-                            )}
-                          </td>
-                          <td className="py-3 px-4">{d.sessions_count} marta</td>
-                          <td className="py-3 px-4 font-semibold text-blue-600 dark:text-blue-400">
-                            {formatDuration(d.total_duration_sec)}
-                          </td>
+                {/* Daily Report Table */}
+                <Card className="overflow-hidden">
+                  <CardHeader
+                    bordered
+                    title={`Kunlik batafsil hisobot (oxirgi ${days} kun)`}
+                    subtitle="Toshkent vaqti (UTC+5) bo'yicha har kunlik kirishlar va foydalanish davomiyligi"
+                  />
+                  <TableScroll label="Kunlik hisobot jadvali">
+                    <table className={TABLE.table}>
+                      <thead>
+                        <tr>
+                          <th scope="col" className={TABLE.th}>Sana</th>
+                          <th scope="col" className={TABLE.th} title={PERSON_TIP}>Jami Kishi</th>
+                          <th scope="col" className={TABLE.th}>Accountli</th>
+                          <th scope="col" className={TABLE.th}>Mehmon</th>
+                          <th scope="col" className={TABLE.th} title={DEVICE_TIP}>Qurilmalar</th>
+                          <th scope="col" className={TABLE.th}>Yangi Odam</th>
+                          <th scope="col" className={TABLE.th}>Yangi Account</th>
+                          <th scope="col" className={TABLE.th}>Sessiyalar</th>
+                          <th scope="col" className={TABLE.th}>Foydalanish Vaqti</th>
                         </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
+                      </thead>
+                      <tbody>
+                        {dailySeries.length === 0 ? (
+                          <tr>
+                            <td colSpan={9}>
+                              <EmptyState compact title="Kunlik ma'lumot yo'q" />
+                            </td>
+                          </tr>
+                        ) : (
+                          [...dailySeries].reverse().map((d, idx) => (
+                            <tr key={d.date} className={TABLE.tr}>
+                              <td className={`${TABLE.td} font-medium text-slate-900 dark:text-white whitespace-nowrap`}>
+                                {d.date}
+                                {idx === 0 && (
+                                  <Badge tone="blue" className="ml-2">
+                                    Bugun
+                                  </Badge>
+                                )}
+                              </td>
+                              <td className={`${TABLE.td} font-bold text-slate-900 dark:text-white tabular-nums`}>
+                                {d.active_people} ta
+                              </td>
+                              <td className={`${TABLE.td} ${TXT_ACCOUNT} font-medium tabular-nums`}>
+                                {d.active_accounts} ta
+                              </td>
+                              <td className={`${TABLE.td} ${TXT_GUEST} font-medium tabular-nums`}>
+                                {d.active_guests} ta
+                              </td>
+                              <td className={`${TABLE.td} tabular-nums`}>{d.active_devices} ta</td>
+                              <td className={`${TABLE.td} tabular-nums`}>
+                                {d.new_people > 0 ? (
+                                  <span className="text-emerald-700 dark:text-emerald-400 font-semibold">+{d.new_people}</span>
+                                ) : (
+                                  <span className="text-slate-500 dark:text-slate-400">0</span>
+                                )}
+                              </td>
+                              <td className={`${TABLE.td} tabular-nums`}>
+                                {d.new_users > 0 ? (
+                                  <span className="text-teal-700 dark:text-teal-400 font-semibold">+{d.new_users}</span>
+                                ) : (
+                                  <span className="text-slate-500 dark:text-slate-400">0</span>
+                                )}
+                              </td>
+                              <td className={`${TABLE.td} tabular-nums`}>{d.sessions_count} marta</td>
+                              <td className={`${TABLE.td} font-semibold ${TXT_TIME} whitespace-nowrap`}>
+                                {formatDuration(d.total_duration_sec)}
+                              </td>
+                            </tr>
+                          ))
+                        )}
+                      </tbody>
+                    </table>
+                  </TableScroll>
+                </Card>
               </div>
-            </div>
-          )}
+            )}
 
-          {/* ================================================================ */}
-          {/* TAB 3: REGISTERED ACCOUNTS (USERS)                               */}
-          {/* ================================================================ */}
-          {activeTab === 'users' && (
-            <div className="space-y-4">
-              {/* Global Voice AI Settings Card */}
-              <div className="rounded-2xl bg-white dark:bg-[#202124] border border-gray-200/80 dark:border-[#3c4043] shadow-xs p-4 sm:p-5">
-                <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
-                  <div className="flex items-center gap-2">
-                    <div className="w-8 h-8 rounded-xl bg-emerald-100 dark:bg-emerald-950/70 text-emerald-700 dark:text-emerald-300 flex items-center justify-center">
-                      <Mic className="w-4 h-4" />
+            {/* ================================================================ */}
+            {/* TAB 3: REGISTERED ACCOUNTS (USERS)                               */}
+            {/* ================================================================ */}
+            {activeTab === 'users' && (
+              <div className="space-y-5">
+                {/* Global Voice AI Settings Card */}
+                <Card className="p-4 sm:p-5">
+                  <CardHeader
+                    icon={Mic}
+                    title="AI Yozish (VoiceLab STT) va Token Limiti Sozlamalari"
+                    subtitle="1 soniya ovoz = 10 token (600 token = 1 daqiqa). Limit faqat Google bilan kirganlarga beriladi."
+                    right={
+                      voiceToast ? (
+                        <span
+                          role="status"
+                          className={`px-3 py-1.5 rounded-lg text-xs font-medium border ${
+                            voiceToast === 'Saqlandi!'
+                              ? 'bg-emerald-50 dark:bg-emerald-900/30 text-emerald-800 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800/70'
+                              : 'bg-red-50 dark:bg-red-900/30 text-red-800 dark:text-red-300 border-red-200 dark:border-red-800/70'
+                          }`}
+                        >
+                          {voiceToast}
+                        </span>
+                      ) : undefined
+                    }
+                  />
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 items-end">
+                    <div>
+                      <label htmlFor="voice-default-tokens" className="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1.5">
+                        Standart Google Limiti (token)
+                      </label>
+                      <input
+                        id="voice-default-tokens"
+                        type="number"
+                        min={-1}
+                        value={defaultVoiceTokens}
+                        onChange={(e) => setDefaultVoiceTokens(e.target.value)}
+                        className={FIELD}
+                        placeholder="3000 (-1 = cheksiz)"
+                      />
                     </div>
                     <div>
-                      <h3 className="text-sm font-bold text-gray-900 dark:text-white">
-                        AI Yozish (VoiceLab STT) va Token Limiti Sozlamalari
-                      </h3>
-                      <p className="text-[11px] text-gray-500 dark:text-gray-400">
-                        1 soniya ovoz = 10 token (600 token = 1 daqiqa). Limit faqat Google bilan kirganlarga beriladi.
-                      </p>
+                      <label htmlFor="voice-default-period" className="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1.5">
+                        Yangilanish davri
+                      </label>
+                      <select
+                        id="voice-default-period"
+                        value={defaultResetPeriod}
+                        onChange={(e) => setDefaultResetPeriod(e.target.value as any)}
+                        className={FIELD}
+                      >
+                        <option value="monthly">Oylik (Monthly)</option>
+                        <option value="daily">Kunlik (Daily)</option>
+                        <option value="lifetime">Bir martalik (Lifetime)</option>
+                      </select>
                     </div>
+                    <div>
+                      <label htmlFor="voice-stt-provider" className="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1.5">
+                        Faol STT Dvijogi
+                      </label>
+                      <select
+                        id="voice-stt-provider"
+                        value={sttProvider}
+                        onChange={(e) => setSttProvider(e.target.value as any)}
+                        className={FIELD}
+                      >
+                        <option value="voicelab_with_fallback">VoiceLab + Bepul AI Fallback</option>
+                        <option value="voicelab">Faqat VoiceLab API</option>
+                        <option value="free_ai">Faqat Bepul AI (Whisper/Gemini)</option>
+                      </select>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={savingGlobalVoice}
+                      onClick={async () => {
+                        setSavingGlobalVoice(true);
+                        setVoiceToast(null);
+                        try {
+                          const parsed = parseInt(defaultVoiceTokens, 10);
+                          await api.updateVoiceSettings(
+                            {
+                              default_google_voice_tokens: Number.isFinite(parsed) ? parsed : 3000,
+                              default_voice_reset_period: defaultResetPeriod,
+                              stt_provider: sttProvider,
+                            },
+                            adminKey
+                          );
+                          setVoiceToast('Saqlandi!');
+                          fetchDashboard(days);
+                        } catch (err: any) {
+                          setVoiceToast(err.message || 'Xatolik');
+                        } finally {
+                          setSavingGlobalVoice(false);
+                        }
+                      }}
+                      className={`px-4 py-2.5 min-h-10 rounded-xl text-sm font-semibold bg-[#1B4332] hover:bg-[#2D6A4F] text-white cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed motion-safe:transition-colors ${FOCUS_RING}`}
+                    >
+                      {savingGlobalVoice ? 'Saqlanmoqda...' : 'Sozlamani saqlash'}
+                    </button>
                   </div>
-                  {voiceToast && (
-                    <span className="px-2.5 py-1 rounded-lg text-xs font-medium bg-emerald-50 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300">
-                      {voiceToast}
-                    </span>
-                  )}
-                </div>
+                </Card>
 
-                <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 items-end">
-                  <div>
-                    <label className="block text-[11px] font-semibold text-gray-500 dark:text-gray-400 mb-1">
-                      Standart Google Limiti (token)
-                    </label>
-                    <input
-                      type="number"
-                      min={-1}
-                      value={defaultVoiceTokens}
-                      onChange={(e) => setDefaultVoiceTokens(e.target.value)}
-                      className="w-full px-3 py-2 text-xs rounded-xl bg-gray-100 dark:bg-[#303134] border border-transparent focus:border-[#2D6A4F] focus:outline-none text-gray-900 dark:text-white"
-                      placeholder="3000 (-1 = cheksiz)"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[11px] font-semibold text-gray-500 dark:text-gray-400 mb-1">
-                      Yangilanish davri
-                    </label>
-                    <select
-                      value={defaultResetPeriod}
-                      onChange={(e) => setDefaultResetPeriod(e.target.value as any)}
-                      className="w-full px-3 py-2 text-xs rounded-xl bg-gray-100 dark:bg-[#303134] border border-transparent focus:border-[#2D6A4F] focus:outline-none text-gray-900 dark:text-white"
-                    >
-                      <option value="monthly">Oylik (Monthly)</option>
-                      <option value="daily">Kunlik (Daily)</option>
-                      <option value="lifetime">Bir martalik (Lifetime)</option>
-                    </select>
-                  </div>
-                  <div>
-                    <label className="block text-[11px] font-semibold text-gray-500 dark:text-gray-400 mb-1">
-                      Faol STT Dvijogi
-                    </label>
-                    <select
-                      value={sttProvider}
-                      onChange={(e) => setSttProvider(e.target.value as any)}
-                      className="w-full px-3 py-2 text-xs rounded-xl bg-gray-100 dark:bg-[#303134] border border-transparent focus:border-[#2D6A4F] focus:outline-none text-gray-900 dark:text-white"
-                    >
-                      <option value="voicelab_with_fallback">VoiceLab + Bepul AI Fallback</option>
-                      <option value="voicelab">Faqat VoiceLab API</option>
-                      <option value="free_ai">Faqat Bepul AI (Whisper/Gemini)</option>
-                    </select>
-                  </div>
-                  <button
-                    disabled={savingGlobalVoice}
-                    onClick={async () => {
-                      setSavingGlobalVoice(true);
-                      setVoiceToast(null);
-                      try {
-                        const parsed = parseInt(defaultVoiceTokens, 10);
-                        await api.updateVoiceSettings(
-                          {
-                            default_google_voice_tokens: Number.isFinite(parsed) ? parsed : 3000,
-                            default_voice_reset_period: defaultResetPeriod,
-                            stt_provider: sttProvider,
-                          },
-                          adminKey
-                        );
-                        setVoiceToast('Saqlandi!');
-                        fetchDashboard(days);
-                      } catch (err: any) {
-                        setVoiceToast(err.message || 'Xatolik');
-                      } finally {
-                        setSavingGlobalVoice(false);
-                      }
-                    }}
-                    className="px-4 py-2 rounded-xl text-xs font-semibold bg-[#1B4332] hover:bg-[#2D6A4F] text-white cursor-pointer disabled:opacity-50 transition-colors"
-                  >
-                    {savingGlobalVoice ? 'Saqlanmoqda...' : 'Sozlamani saqlash'}
-                  </button>
-                </div>
+                <Card className="overflow-hidden">
+                  <CardHeader
+                    bordered
+                    title={`Ro'yxatdan o'tgan foydalanuvchilar (${filteredUsers.length})`}
+                    subtitle="Qaysi account qachon kirgan, qaysi qurilmadan va AI token limiti boshqaruvi (shaxsiy qaydlar ko'rsatilmaydi)"
+                    right={
+                      <SearchBox
+                        value={userSearch}
+                        onChange={setUserSearch}
+                        placeholder="Email yoki qurilma bo'yicha qidirish..."
+                        className="w-full sm:w-72"
+                      />
+                    }
+                  />
+
+                  <TableScroll label="Foydalanuvchilar jadvali">
+                    <table className={TABLE.table}>
+                      <thead>
+                        <tr>
+                          <th scope="col" className={TABLE.th}>Account (Email)</th>
+                          <th scope="col" className={TABLE.th}>Qurilmalari</th>
+                          <th scope="col" className={TABLE.th}>Oxirgi Faollik</th>
+                          <th scope="col" className={TABLE.th}>Jami Ishlagan Vaqti</th>
+                          <th scope="col" className={TABLE.th}>AI Token Limiti</th>
+                          <th scope="col" className={TABLE.th}>Qaydlar & Joy</th>
+                          <th scope="col" className={TABLE.th}>Ro'yxatdan O'tgan</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {filteredUsers.length === 0 ? (
+                          <tr>
+                            <td colSpan={7}>
+                              <EmptyState
+                                icon={Users}
+                                title="Foydalanuvchilar topilmadi"
+                                text={userSearch ? "Qidiruv so'zini o'zgartirib ko'ring." : undefined}
+                              />
+                            </td>
+                          </tr>
+                        ) : (
+                          filteredUsers.map((u: any) => {
+                            const limit = u.voice_token_limit ?? 3000;
+                            const used = u.voice_tokens_used ?? 0;
+                            const usedPct = limit > 0 ? Math.min(100, Math.round((used / limit) * 100)) : 0;
+                            return (
+                              <tr key={u.id} className={TABLE.tr}>
+                                <td className={TABLE.td}>
+                                  <div className="flex items-center gap-2.5">
+                                    <div className="relative shrink-0">
+                                      <div className="w-9 h-9 rounded-full bg-[#1B4332] text-white font-bold text-sm flex items-center justify-center" aria-hidden="true">
+                                        {u.email.charAt(0).toUpperCase()}
+                                      </div>
+                                      {u.is_online && (
+                                        <span
+                                          className="w-3 h-3 rounded-full bg-emerald-500 ring-2 ring-white dark:ring-[#202124] absolute -bottom-0.5 -right-0.5"
+                                          title="Hozir onlayn"
+                                          role="img"
+                                          aria-label="Hozir onlayn"
+                                        />
+                                      )}
+                                    </div>
+                                    <div className="min-w-0">
+                                      <div className="font-semibold text-slate-900 dark:text-white flex items-center gap-1.5">
+                                        <span className="break-all">{u.email}</span>
+                                        {u.is_google_user && <Badge tone="blue">Google</Badge>}
+                                      </div>
+                                      <div className={TABLE.muted}>
+                                        ID: #{u.id} · {u.total_sessions} kirish
+                                      </div>
+                                    </div>
+                                  </div>
+                                </td>
+
+                                <td className={TABLE.td}>
+                                  {(u.devices || []).length === 0 ? (
+                                    <span className={TABLE.muted}>Telemetriya kutilmoqda</span>
+                                  ) : (
+                                    <div className="flex flex-wrap gap-1.5 max-w-xs">
+                                      {u.devices.map((d: any) => (
+                                        <span
+                                          key={d.install_id}
+                                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[11px] font-medium bg-slate-100 dark:bg-[#303134] text-slate-800 dark:text-slate-200 border border-slate-200 dark:border-[#4a4d51]"
+                                          title={`${d.os_version} · Ilova: v${d.app_version} · Vaqt: ${formatDuration(d.total_duration_sec)}`}
+                                        >
+                                          <PlatformIcon platform={d.platform} className="w-3 h-3" />
+                                          <span>{d.device_model}</span>
+                                          {d.installs_count > 1 && (
+                                            <span
+                                              className="text-slate-500 dark:text-slate-400"
+                                              title="Qayta o'rnatilgan / ma'lumot tozalangan"
+                                            >
+                                              ×{d.installs_count}
+                                            </span>
+                                          )}
+                                        </span>
+                                      ))}
+                                    </div>
+                                  )}
+                                </td>
+
+                                <td className={`${TABLE.td} whitespace-nowrap`}>
+                                  <div className="font-medium text-slate-900 dark:text-white">
+                                    {formatRelativeTime(u.last_seen_at)}
+                                  </div>
+                                  <div className={TABLE.muted}>{formatDateTime(u.last_seen_at)}</div>
+                                </td>
+
+                                <td className={`${TABLE.td} font-bold ${TXT_TIME} whitespace-nowrap`}>
+                                  {formatDuration(u.total_duration_sec)}
+                                </td>
+
+                                <td className={TABLE.td}>
+                                  {u.is_google_user ? (
+                                    <div className="flex items-center gap-3">
+                                      <div className="min-w-[110px]">
+                                        <div className="text-xs font-semibold text-slate-900 dark:text-white flex items-center gap-1 tabular-nums">
+                                          <Sparkles className="w-3 h-3 text-amber-600 dark:text-amber-400" aria-hidden="true" />
+                                          <span>
+                                            {used} / {u.voice_token_limit === -1 ? 'Cheksiz' : limit}
+                                          </span>
+                                        </div>
+                                        {limit > 0 && (
+                                          <div
+                                            className="mt-1 h-1.5 w-full rounded-full bg-slate-200 dark:bg-[#3c4043] overflow-hidden"
+                                            role="img"
+                                            aria-label={`Token ishlatilgan: ${usedPct}%`}
+                                          >
+                                            <div
+                                              className={`h-full rounded-full ${usedPct >= 90 ? 'bg-red-600 dark:bg-red-400' : 'bg-[#2D6A4F] dark:bg-[#52B788]'}`}
+                                              style={{ width: `${usedPct}%` }}
+                                            />
+                                          </div>
+                                        )}
+                                        <div className={`${TABLE.muted} mt-0.5`}>
+                                          {PERIOD_LABEL[u.voice_reset_period || 'monthly'] || u.voice_reset_period}
+                                        </div>
+                                      </div>
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          setEditingVoiceUser(u);
+                                          setUserLimitInput(String(u.voice_token_limit ?? 3000));
+                                          setUserPeriodInput((u.voice_reset_period as any) || 'monthly');
+                                          setUserResetUsed(false);
+                                          setUserLimitError(null);
+                                        }}
+                                        aria-label={`${u.email} uchun token limitini tahrirlash`}
+                                        className={`px-3 py-1.5 min-h-8 rounded-lg text-xs font-semibold bg-emerald-50 dark:bg-emerald-900/30 text-emerald-800 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800/70 hover:bg-emerald-100 dark:hover:bg-emerald-900/50 cursor-pointer ${FOCUS_RING}`}
+                                      >
+                                        Limit
+                                      </button>
+                                    </div>
+                                  ) : (
+                                    <span className={TABLE.muted}>Faqat Google uchun</span>
+                                  )}
+                                </td>
+
+                                <td className={`${TABLE.td} whitespace-nowrap`}>
+                                  <div className="text-sm font-medium text-slate-900 dark:text-white">
+                                    {u.notes_count} ta qayd
+                                  </div>
+                                  <div className={TABLE.muted}>
+                                    {u.images_count} rasm ({formatBytes(u.storage_bytes)})
+                                  </div>
+                                </td>
+
+                                <td className={`${TABLE.td} text-xs text-slate-500 dark:text-slate-400 whitespace-nowrap`}>
+                                  {formatDateTime(u.created_at)}
+                                </td>
+                              </tr>
+                            );
+                          })
+                        )}
+                      </tbody>
+                    </table>
+                  </TableScroll>
+                </Card>
               </div>
+            )}
 
-              <div className="rounded-2xl bg-white dark:bg-[#202124] border border-gray-200/80 dark:border-[#3c4043] shadow-xs overflow-hidden">
-                <div className="p-4 sm:p-5 border-b border-gray-200 dark:border-[#3c4043] flex flex-wrap items-center justify-between gap-3">
-                  <div>
-                    <h3 className="text-base font-bold text-gray-900 dark:text-white">
-                      Ro'yxatdan O'tgan Foydalanuvchilar ({filteredUsers.length})
-                    </h3>
-                    <p className="text-xs text-gray-500 dark:text-gray-400">
-                      Qaysi account qachon kirgan, qaysi qurilmadan va AI token limiti boshqaruvi (shaxsiy qaydlar ko'rsatilmaydi)
-                    </p>
-                  </div>
-
-                  <div className="relative w-full sm:w-72">
-                    <Search className="w-4 h-4 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                    <input
-                      type="text"
-                      value={userSearch}
-                      onChange={(e) => setUserSearch(e.target.value)}
-                      placeholder="Email yoki qurilma bo'yicha qidirish..."
-                      className="w-full pl-9 pr-3 py-2 text-xs rounded-xl bg-gray-100 dark:bg-[#303134] border border-transparent focus:border-[#2D6A4F] focus:outline-none"
-                    />
-                  </div>
+            {/* ================================================================ */}
+            {/* TAB 4: ALL DEVICES (AUTHENTICATED + ANONYMOUS)                   */}
+            {/* ================================================================ */}
+            {activeTab === 'devices' && (
+              <Card className="overflow-hidden">
+                <CardHeader
+                  bordered
+                  title={`Barcha qurilmalar (${filteredDevices.length})`}
+                  tip={DEVICE_TIP}
+                  subtitle="Accountga kirgan va login qilmasdan (anonim) foydalanayotgan barcha qurilmalar ro'yxati"
+                />
+                <div className="px-4 sm:px-5 py-3 border-b border-slate-200 dark:border-[#3c4043] flex flex-wrap items-center gap-2">
+                  <Segmented
+                    ariaLabel="Holat filtri"
+                    value={deviceAuthFilter}
+                    onChange={setDeviceAuthFilter}
+                    options={[
+                      { id: 'all', label: `Barchasi (${summary.total_devices})` },
+                      { id: 'registered', label: `Accountli (${summary.registered_devices})` },
+                      { id: 'anonymous', label: `Anonim (${summary.anonymous_devices})` },
+                    ]}
+                  />
+                  <Segmented
+                    ariaLabel="Platforma filtri"
+                    value={devicePlatformFilter}
+                    onChange={setDevicePlatformFilter}
+                    options={[
+                      { id: 'all', label: 'Barcha platforma' },
+                      { id: 'android', label: 'Android' },
+                      { id: 'web', label: 'Web' },
+                    ]}
+                  />
+                  <SearchBox
+                    value={deviceSearch}
+                    onChange={setDeviceSearch}
+                    placeholder="Model, OS yoki email..."
+                    className="w-full sm:w-64 sm:ml-auto"
+                  />
                 </div>
 
-                <div className="overflow-x-auto">
-                  <table className="w-full text-left border-collapse text-xs sm:text-sm">
+                <TableScroll label="Qurilmalar jadvali">
+                  <table className={TABLE.table}>
                     <thead>
-                      <tr className="bg-gray-50 dark:bg-[#28292c] text-gray-500 dark:text-gray-400 text-xs uppercase">
-                        <th className="py-3 px-4 font-semibold">Account (Email)</th>
-                        <th className="py-3 px-4 font-semibold">Qurilmalari</th>
-                        <th className="py-3 px-4 font-semibold">Oxirgi Faollik</th>
-                        <th className="py-3 px-4 font-semibold">Jami Ishlagan Vaqti</th>
-                        <th className="py-3 px-4 font-semibold">AI Token Limiti</th>
-                        <th className="py-3 px-4 font-semibold">Qaydlar & Joy</th>
-                        <th className="py-3 px-4 font-semibold">Ro'yxatdan O'tgan</th>
+                      <tr>
+                        <th scope="col" className={TABLE.th}>Qurilma Modeli & Platforma</th>
+                        <th scope="col" className={TABLE.th}>Holati / Account</th>
+                        <th scope="col" className={TABLE.th}>OS & Ilova Versiyasi</th>
+                        <th scope="col" className={TABLE.th}>Oxirgi Kirish</th>
+                        <th scope="col" className={TABLE.th}>Jami Foydalanish Vaqti</th>
+                        <th scope="col" className={TABLE.th}>Sessiyalar</th>
+                        <th scope="col" className={TABLE.th}>Birinchi Kirish</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-gray-100 dark:divide-[#303134]">
-                      {filteredUsers.length === 0 ? (
+                    <tbody>
+                      {filteredDevices.length === 0 ? (
                         <tr>
-                          <td colSpan={7} className="py-10 text-center text-gray-400">
-                            Foydalanuvchilar topilmadi
+                          <td colSpan={7}>
+                            <EmptyState
+                              icon={Smartphone}
+                              title="Mos qurilmalar topilmadi"
+                              text="Filtr yoki qidiruvni o'zgartirib ko'ring."
+                            />
                           </td>
                         </tr>
                       ) : (
-                        filteredUsers.map((u: any) => (
-                          <tr
-                            key={u.id}
-                            className="hover:bg-gray-50/80 dark:hover:bg-white/5 transition-colors"
-                          >
-                            <td className="py-3.5 px-4">
+                        filteredDevices.map((d: any) => (
+                          <tr key={d.install_id} className={TABLE.tr}>
+                            <td className={TABLE.td}>
                               <div className="flex items-center gap-2.5">
-                                <div className="relative">
-                                  <div className="w-8 h-8 rounded-full bg-[#1B4332] text-white font-bold text-xs flex items-center justify-center">
-                                    {u.email.charAt(0).toUpperCase()}
-                                  </div>
-                                  {u.is_online && (
-                                    <span
-                                      className="w-2.5 h-2.5 rounded-full bg-emerald-500 ring-2 ring-white dark:ring-[#202124] absolute -bottom-0.5 -right-0.5"
-                                      title="Hozir onlayn"
-                                    />
-                                  )}
+                                <div className="w-9 h-9 rounded-xl bg-slate-100 dark:bg-[#303134] flex items-center justify-center shrink-0">
+                                  <PlatformIcon platform={d.platform} />
                                 </div>
                                 <div>
-                                  <div className="font-semibold text-gray-900 dark:text-white flex items-center gap-1.5">
-                                    <span>{u.email}</span>
-                                    {u.is_google_user && (
-                                      <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-blue-50 dark:bg-blue-950/60 text-blue-600 dark:text-blue-300">
-                                        Google
-                                      </span>
+                                  <div className="font-semibold text-slate-900 dark:text-white flex flex-wrap items-center gap-1.5">
+                                    <span>{d.device_model}</span>
+                                    {d.is_online && (
+                                      <Badge tone="emerald">
+                                        <span className="w-1.5 h-1.5 rounded-full bg-emerald-600 dark:bg-emerald-400" aria-hidden="true" />
+                                        Onlayn
+                                      </Badge>
+                                    )}
+                                    {d.is_stale_install && (
+                                      <Badge
+                                        tone="slate"
+                                        title="Shu account shu modelda yangiroq o'rnatishga ega: bu eski o'rnatish (qayta o'rnatilgan yoki ma'lumot tozalangan)"
+                                      >
+                                        Eski o'rnatish
+                                      </Badge>
                                     )}
                                   </div>
-                                  <div className="text-[11px] text-gray-400">ID: #{u.id} · {u.total_sessions} kirish</div>
-                                </div>
-                              </div>
-                            </td>
-
-                            <td className="py-3.5 px-4">
-                              {(u.devices || []).length === 0 ? (
-                                <span className="text-xs text-gray-400">Telemetriya kutilmoqda</span>
-                              ) : (
-                                <div className="flex flex-wrap gap-1.5 max-w-xs">
-                                  {u.devices.map((d: any) => (
-                                    <span
-                                      key={d.install_id}
-                                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[11px] font-medium bg-gray-100 dark:bg-[#303134] text-gray-800 dark:text-gray-200"
-                                      title={`${d.os_version} · Ilova: v${d.app_version} · Vaqt: ${formatDuration(d.total_duration_sec)}`}
-                                    >
-                                      {d.platform === 'android' ? (
-                                        <Smartphone className="w-3 h-3 text-emerald-600" />
-                                      ) : (
-                                        <Globe className="w-3 h-3 text-blue-500" />
-                                      )}
-                                      <span>{d.device_model}</span>
-                                    </span>
-                                  ))}
-                                </div>
-                              )}
-                            </td>
-
-                            <td className="py-3.5 px-4">
-                              <div className="font-medium text-gray-900 dark:text-white">
-                                {formatRelativeTime(u.last_seen_at)}
-                              </div>
-                              <div className="text-[11px] text-gray-400">
-                                {formatDateTime(u.last_seen_at)}
-                              </div>
-                            </td>
-
-                            <td className="py-3.5 px-4 font-bold text-blue-600 dark:text-blue-400">
-                              {formatDuration(u.total_duration_sec)}
-                            </td>
-
-                            <td className="py-3.5 px-4">
-                              {u.is_google_user ? (
-                                <div className="flex items-center gap-2">
-                                  <div>
-                                    <div className="text-xs font-semibold text-gray-900 dark:text-white flex items-center gap-1">
-                                      <Sparkles className="w-3 h-3 text-amber-500" />
-                                      <span>
-                                        {u.voice_tokens_used ?? 0} /{' '}
-                                        {u.voice_token_limit === -1 ? 'Cheksiz' : u.voice_token_limit ?? 3000}
-                                      </span>
-                                    </div>
-                                    <div className="text-[10px] text-gray-400">
-                                      {u.voice_reset_period || 'monthly'}
-                                    </div>
+                                  <div className={`${TABLE.muted} font-mono`}>
+                                    ID: {d.install_id.slice(0, 12)}...
                                   </div>
-                                  <button
-                                    onClick={() => {
-                                      setEditingVoiceUser(u);
-                                      setUserLimitInput(String(u.voice_token_limit ?? 3000));
-                                      setUserPeriodInput((u.voice_reset_period as any) || 'monthly');
-                                      setUserResetUsed(false);
-                                    }}
-                                    className="px-2 py-1 rounded-lg text-[11px] font-medium bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 cursor-pointer"
-                                  >
-                                    Limit
-                                  </button>
                                 </div>
+                              </div>
+                            </td>
+
+                            <td className={TABLE.td}>
+                              {d.is_anonymous ? (
+                                <Badge tone="amber" icon={UserX}>
+                                  Anonim qurilma
+                                </Badge>
                               ) : (
-                                <span className="text-[11px] text-gray-400">Faqat Google uchun</span>
+                                <Badge tone="emerald" icon={UserCheck}>
+                                  {d.user_email}
+                                </Badge>
                               )}
                             </td>
 
-                            <td className="py-3.5 px-4">
-                              <div className="text-xs font-medium text-gray-900 dark:text-white">
-                                {u.notes_count} ta qayd
+                            <td className={TABLE.td}>
+                              <div className="text-sm font-medium text-slate-800 dark:text-slate-200">
+                                {d.os_version || '—'}
                               </div>
-                              <div className="text-[11px] text-gray-400">
-                                {u.images_count} rasm ({formatBytes(u.storage_bytes)})
+                              <div className={TABLE.muted}>
+                                v{d.app_version || '5.3'} {d.locale ? `· ${d.locale}` : ''}
                               </div>
                             </td>
 
-                            <td className="py-3.5 px-4 text-xs text-gray-500">
-                              {formatDateTime(u.created_at)}
+                            <td className={`${TABLE.td} whitespace-nowrap`}>
+                              <div className="font-medium text-slate-900 dark:text-white">
+                                {formatRelativeTime(d.last_seen_at)}
+                              </div>
+                              <div className={TABLE.muted}>{formatDateTime(d.last_seen_at)}</div>
+                            </td>
+
+                            <td className={`${TABLE.td} font-bold ${TXT_TIME} whitespace-nowrap`}>
+                              {formatDuration(d.total_duration_sec)}
+                            </td>
+
+                            <td className={`${TABLE.td} font-medium tabular-nums whitespace-nowrap`}>
+                              {d.total_sessions} marta
+                            </td>
+
+                            <td className={`${TABLE.td} text-xs text-slate-500 dark:text-slate-400 whitespace-nowrap`}>
+                              {formatDateTime(d.first_seen_at)}
                             </td>
                           </tr>
                         ))
                       )}
                     </tbody>
                   </table>
-                </div>
-              </div>
-            </div>
-          )}
+                </TableScroll>
+              </Card>
+            )}
 
-          {/* ================================================================ */}
-          {/* TAB 4: ALL DEVICES (AUTHENTICATED + ANONYMOUS)                   */}
-          {/* ================================================================ */}
-          {activeTab === 'devices' && (
-            <div className="rounded-2xl bg-white dark:bg-[#202124] border border-gray-200/80 dark:border-[#3c4043] shadow-xs overflow-hidden">
-              <div className="p-4 sm:p-5 border-b border-gray-200 dark:border-[#3c4043] flex flex-wrap items-center justify-between gap-3">
-                <div>
-                  <h3 className="text-base font-bold text-gray-900 dark:text-white">
-                    Barcha Qurilmalar ({filteredDevices.length})
-                  </h3>
-                  <p className="text-xs text-gray-500 dark:text-gray-400">
-                    Accountga kirgan va login qilmasdan (anonim) foydalanayotgan barcha qurilmalar ro'yxati
-                  </p>
-                </div>
+            {/* ================================================================ */}
+            {/* TAB 5: RECENT SESSIONS LOG                                       */}
+            {/* ================================================================ */}
+            {activeTab === 'sessions' && (
+              <Card className="overflow-hidden">
+                <CardHeader
+                  bordered
+                  title="Oxirgi kirishlar tarixi (jonli sessiyalar logi)"
+                  subtitle="Oxirgi 60 ta sessiya: kim, qaysi qurilmadan, qachon kirdi va necha daqiqa/soniya foydalandi"
+                />
 
-                <div className="flex flex-wrap items-center gap-2">
-                  {/* Auth filter */}
-                  <div className="flex items-center bg-gray-100 dark:bg-[#303134] p-0.5 rounded-xl text-xs">
-                    {[
-                      { id: 'all', label: `Barchasi (${summary.total_devices})` },
-                      { id: 'registered', label: `Accountli (${summary.registered_devices})` },
-                      { id: 'anonymous', label: `Anonim (${summary.anonymous_devices})` },
-                    ].map((f) => (
-                      <button
-                        key={f.id}
-                        onClick={() => setDeviceAuthFilter(f.id as any)}
-                        className={`px-2.5 py-1 rounded-lg font-medium cursor-pointer transition-all ${
-                          deviceAuthFilter === f.id
-                            ? 'bg-white dark:bg-[#1B4332] text-[#1B4332] dark:text-white shadow-xs'
-                            : 'text-gray-600 dark:text-gray-300'
-                        }`}
-                      >
-                        {f.label}
-                      </button>
-                    ))}
-                  </div>
-
-                  {/* Platform filter */}
-                  <div className="flex items-center bg-gray-100 dark:bg-[#303134] p-0.5 rounded-xl text-xs">
-                    {[
-                      { id: 'all', label: 'Barcha platforma' },
-                      { id: 'android', label: 'Android' },
-                      { id: 'web', label: 'Web' },
-                    ].map((f) => (
-                      <button
-                        key={f.id}
-                        onClick={() => setDevicePlatformFilter(f.id as any)}
-                        className={`px-2.5 py-1 rounded-lg font-medium cursor-pointer transition-all ${
-                          devicePlatformFilter === f.id
-                            ? 'bg-white dark:bg-[#1B4332] text-[#1B4332] dark:text-white shadow-xs'
-                            : 'text-gray-600 dark:text-gray-300'
-                        }`}
-                      >
-                        {f.label}
-                      </button>
-                    ))}
-                  </div>
-
-                  {/* Search */}
-                  <div className="relative w-full sm:w-60">
-                    <Search className="w-4 h-4 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                    <input
-                      type="text"
-                      value={deviceSearch}
-                      onChange={(e) => setDeviceSearch(e.target.value)}
-                      placeholder="Model, OS yoki email..."
-                      className="w-full pl-9 pr-3 py-1.5 text-xs rounded-xl bg-gray-100 dark:bg-[#303134] focus:outline-none"
-                    />
-                  </div>
-                </div>
-              </div>
-
-              <div className="overflow-x-auto">
-                <table className="w-full text-left border-collapse text-xs sm:text-sm">
-                  <thead>
-                    <tr className="bg-gray-50 dark:bg-[#28292c] text-gray-500 dark:text-gray-400 text-xs uppercase">
-                      <th className="py-3 px-4 font-semibold">Qurilma Modeli & Platforma</th>
-                      <th className="py-3 px-4 font-semibold">Holati / Account</th>
-                      <th className="py-3 px-4 font-semibold">OS & Ilova Versiyasi</th>
-                      <th className="py-3 px-4 font-semibold">Oxirgi Kirish</th>
-                      <th className="py-3 px-4 font-semibold">Jami Foydalanish Vaqti</th>
-                      <th className="py-3 px-4 font-semibold">Sessiyalar</th>
-                      <th className="py-3 px-4 font-semibold">Birinchi Kirish</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-gray-100 dark:divide-[#303134]">
-                    {filteredDevices.length === 0 ? (
+                <TableScroll label="Sessiyalar jadvali">
+                  <table className={TABLE.table}>
+                    <thead>
                       <tr>
-                        <td colSpan={7} className="py-10 text-center text-gray-400">
-                          Mos qurilmalar topilmadi
-                        </td>
+                        <th scope="col" className={TABLE.th}>Kirgan Vaqti</th>
+                        <th scope="col" className={TABLE.th}>Account / Anonim</th>
+                        <th scope="col" className={TABLE.th}>Qurilma Modeli</th>
+                        <th scope="col" className={TABLE.th}>OS & Versiya</th>
+                        <th scope="col" className={TABLE.th}>Ishlagan Vaqti</th>
+                        <th scope="col" className={TABLE.th}>Oxirgi Faol Nuqtasi</th>
                       </tr>
-                    ) : (
-                      filteredDevices.map((d: any) => (
-                        <tr
-                          key={d.install_id}
-                          className="hover:bg-gray-50/80 dark:hover:bg-white/5 transition-colors"
-                        >
-                          <td className="py-3.5 px-4">
-                            <div className="flex items-center gap-2.5">
-                              <div className="w-8 h-8 rounded-xl bg-gray-100 dark:bg-[#303134] flex items-center justify-center shrink-0">
-                                {d.platform === 'android' ? (
-                                  <Smartphone className="w-4 h-4 text-emerald-600" />
-                                ) : (
-                                  <Globe className="w-4 h-4 text-blue-500" />
-                                )}
-                              </div>
-                              <div>
-                                <div className="font-semibold text-gray-900 dark:text-white flex items-center gap-1.5">
-                                  <span>{d.device_model}</span>
-                                  {d.is_online && (
-                                    <span className="px-1.5 py-0.2 rounded-full text-[10px] bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300 font-semibold">
-                                      Onlayn
-                                    </span>
-                                  )}
-                                </div>
-                                <div className="text-[11px] text-gray-400 font-mono">
-                                  ID: {d.install_id.slice(0, 12)}...
-                                </div>
-                              </div>
-                            </div>
-                          </td>
-
-                          <td className="py-3.5 px-4">
-                            {d.is_anonymous ? (
-                              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800/60">
-                                <UserX className="w-3 h-3" />
-                                Anonim qurilma
-                              </span>
-                            ) : (
-                              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800/60">
-                                <UserCheck className="w-3 h-3" />
-                                {d.user_email}
-                              </span>
-                            )}
-                          </td>
-
-                          <td className="py-3.5 px-4">
-                            <div className="text-xs font-medium text-gray-800 dark:text-gray-200">
-                              {d.os_version || '—'}
-                            </div>
-                            <div className="text-[11px] text-gray-400">
-                              v{d.app_version || '5.3'} {d.locale ? `· ${d.locale}` : ''}
-                            </div>
-                          </td>
-
-                          <td className="py-3.5 px-4">
-                            <div className="font-medium text-gray-900 dark:text-white">
-                              {formatRelativeTime(d.last_seen_at)}
-                            </div>
-                            <div className="text-[11px] text-gray-400">
-                              {formatDateTime(d.last_seen_at)}
-                            </div>
-                          </td>
-
-                          <td className="py-3.5 px-4 font-bold text-blue-600 dark:text-blue-400">
-                            {formatDuration(d.total_duration_sec)}
-                          </td>
-
-                          <td className="py-3.5 px-4 font-medium">{d.total_sessions} marta</td>
-
-                          <td className="py-3.5 px-4 text-xs text-gray-500">
-                            {formatDateTime(d.first_seen_at)}
+                    </thead>
+                    <tbody>
+                      {(data.recent_sessions || []).length === 0 ? (
+                        <tr>
+                          <td colSpan={6}>
+                            <EmptyState icon={Activity} title="Hali sessiyalar qayd etilmagan" />
                           </td>
                         </tr>
-                      ))
-                    )}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-          )}
-
-          {/* ================================================================ */}
-          {/* TAB 5: RECENT SESSIONS LOG                                       */}
-          {/* ================================================================ */}
-          {activeTab === 'sessions' && (
-            <div className="rounded-2xl bg-white dark:bg-[#202124] border border-gray-200/80 dark:border-[#3c4043] shadow-xs overflow-hidden">
-              <div className="p-4 sm:p-5 border-b border-gray-200 dark:border-[#3c4043]">
-                <h3 className="text-base font-bold text-gray-900 dark:text-white">
-                  Oxirgi Kirishlar Tarixi (Jonli Sessiyalar Logi)
-                </h3>
-                <p className="text-xs text-gray-500 dark:text-gray-400">
-                  Oxirgi 60 ta sessiya: kim, qaysi qurilmadan, qachon kirdi va necha daqiqa/soniya foydalandi
-                </p>
-              </div>
-
-              <div className="overflow-x-auto">
-                <table className="w-full text-left border-collapse text-xs sm:text-sm">
-                  <thead>
-                    <tr className="bg-gray-50 dark:bg-[#28292c] text-gray-500 dark:text-gray-400 text-xs uppercase">
-                      <th className="py-3 px-4 font-semibold">Kirgan Vaqti</th>
-                      <th className="py-3 px-4 font-semibold">Account / Anonim</th>
-                      <th className="py-3 px-4 font-semibold">Qurilma Modeli</th>
-                      <th className="py-3 px-4 font-semibold">OS & Versiya</th>
-                      <th className="py-3 px-4 font-semibold">Ishlagan Vaqti</th>
-                      <th className="py-3 px-4 font-semibold">Oxirgi Faol Nuqtasi</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-gray-100 dark:divide-[#303134]">
-                    {(data.recent_sessions || []).length === 0 ? (
-                      <tr>
-                        <td colSpan={6} className="py-10 text-center text-gray-400">
-                          Hali sessiyalar qayd etilmagan
-                        </td>
-                      </tr>
-                    ) : (
-                      (data.recent_sessions || []).map((s: any) => (
-                        <tr
-                          key={s.session_id}
-                          className="hover:bg-gray-50/80 dark:hover:bg-white/5 transition-colors"
-                        >
-                          <td className="py-3 px-4 font-medium text-gray-900 dark:text-white">
-                            {formatDateTime(s.started_at)}
-                          </td>
-                          <td className="py-3 px-4">
-                            {s.user_email ? (
-                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300">
-                                <CheckCircle2 className="w-3 h-3" />
-                                {s.user_email}
-                              </span>
-                            ) : (
-                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-amber-50 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300">
-                                <AlertCircle className="w-3 h-3" />
-                                Anonim ({s.install_id?.slice(0, 8)})
-                              </span>
-                            )}
-                          </td>
-                          <td className="py-3 px-4">
-                            <div className="flex items-center gap-1.5 font-medium">
-                              {s.platform === 'android' ? (
-                                <Smartphone className="w-3.5 h-3.5 text-emerald-600" />
+                      ) : (
+                        (data.recent_sessions || []).map((s: any) => (
+                          <tr key={s.session_id} className={TABLE.tr}>
+                            <td className={`${TABLE.td} font-medium text-slate-900 dark:text-white whitespace-nowrap`}>
+                              {formatDateTime(s.started_at)}
+                            </td>
+                            <td className={TABLE.td}>
+                              {s.user_email ? (
+                                <Badge tone="emerald" icon={CheckCircle2}>
+                                  {s.user_email}
+                                </Badge>
                               ) : (
-                                <Globe className="w-3.5 h-3.5 text-blue-500" />
+                                <Badge tone="amber" icon={AlertCircle}>
+                                  Anonim ({s.install_id?.slice(0, 8)})
+                                </Badge>
                               )}
-                              <span>{s.device_model}</span>
-                            </div>
-                          </td>
-                          <td className="py-3 px-4 text-xs text-gray-500">
-                            {s.os_version} · v{s.app_version || '5.3'}
-                          </td>
-                          <td className="py-3 px-4 font-bold text-blue-600 dark:text-blue-400">
-                            {formatDuration(s.duration_sec)}
-                          </td>
-                          <td className="py-3 px-4 text-xs text-gray-500">
-                            {formatRelativeTime(s.ended_at)}
-                          </td>
-                        </tr>
-                      ))
-                    )}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-          )}
+                            </td>
+                            <td className={TABLE.td}>
+                              <div className="flex items-center gap-1.5 font-medium">
+                                <PlatformIcon platform={s.platform} className="w-3.5 h-3.5" />
+                                <span>{s.device_model}</span>
+                              </div>
+                            </td>
+                            <td className={`${TABLE.td} text-xs text-slate-500 dark:text-slate-400 whitespace-nowrap`}>
+                              {s.os_version} · v{s.app_version || '5.3'}
+                            </td>
+                            <td className={`${TABLE.td} font-bold ${TXT_TIME} whitespace-nowrap`}>
+                              {formatDuration(s.duration_sec)}
+                            </td>
+                            <td className={`${TABLE.td} text-xs text-slate-500 dark:text-slate-400 whitespace-nowrap`}>
+                              {formatRelativeTime(s.ended_at)}
+                            </td>
+                          </tr>
+                        ))
+                      )}
+                    </tbody>
+                  </table>
+                </TableScroll>
+              </Card>
+            )}
+          </div>
 
           {/* Google Play Data Safety & Legal Compliance Footer Banner */}
-          <div className="p-4 rounded-2xl bg-emerald-50/70 dark:bg-emerald-950/20 border border-emerald-200/80 dark:border-emerald-900/50 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-xs text-emerald-900 dark:text-emerald-200">
+          <div className="p-4 rounded-2xl bg-emerald-50 dark:bg-emerald-900/15 border border-emerald-200 dark:border-emerald-900/60 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-xs text-emerald-900 dark:text-emerald-100 leading-relaxed">
             <div className="flex items-start sm:items-center gap-3">
-              <ShieldCheck className="w-5 h-5 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5 sm:mt-0" />
+              <ShieldCheck className="w-5 h-5 text-emerald-700 dark:text-emerald-400 shrink-0 mt-0.5 sm:mt-0" aria-hidden="true" />
               <div>
                 <span className="font-bold">Google Play Market va Qonunchilikka Moslik Kafolati:</span>{' '}
                 IMEI, MAC-manzil yoki apparat seriya raqamlari yig'ilmaydi (faqat ilovaga xos tasodifiy{' '}
@@ -1601,7 +1689,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onBackToApp }) =
                 Xom sessiya loglari 90 kunda avtomatik tozalanadi.
               </div>
             </div>
-            <span className="text-[11px] text-emerald-700 dark:text-emerald-400 shrink-0 font-medium">
+            <span className="text-xs text-emerald-800 dark:text-emerald-300 shrink-0 font-medium break-all">
               Admin: {data.admin_email}
             </span>
           </div>
@@ -1610,26 +1698,38 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onBackToApp }) =
 
       {/* Voice Token Limit Edit Modal */}
       {editingVoiceUser && (
-        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="w-full max-w-md rounded-2xl bg-white dark:bg-[#202124] border border-gray-200 dark:border-[#3c4043] shadow-xl p-5 space-y-4">
-            <div className="flex items-center justify-between">
-              <div>
-                <h4 className="text-sm font-bold text-gray-900 dark:text-white">
+        <div
+          className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setEditingVoiceUser(null);
+          }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="voice-limit-title"
+            className="w-full max-w-md max-h-[90vh] overflow-y-auto rounded-2xl bg-white dark:bg-[#202124] border border-slate-200 dark:border-[#3c4043] shadow-xl p-5 space-y-4"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <h4 id="voice-limit-title" className="text-base font-bold text-slate-900 dark:text-white">
                   AI Token Limitini Tahrirlash
                 </h4>
-                <p className="text-xs text-gray-500 dark:text-gray-400">
+                <p className="text-xs text-slate-500 dark:text-slate-400 break-all">
                   {editingVoiceUser.email} (sarflangan: {editingVoiceUser.voice_tokens_used ?? 0} token)
                 </p>
               </div>
               <button
+                type="button"
                 onClick={() => setEditingVoiceUser(null)}
-                className="p-1.5 rounded-lg hover:bg-gray-100 dark:hover:bg-[#303134] cursor-pointer"
+                aria-label="Oynani yopish"
+                className={`p-2 min-w-9 min-h-9 inline-flex items-center justify-center rounded-lg hover:bg-slate-100 dark:hover:bg-[#303134] text-slate-600 dark:text-slate-300 cursor-pointer ${FOCUS_RING}`}
               >
-                <X className="w-4 h-4 text-gray-500" />
+                <X className="w-4 h-4" />
               </button>
             </div>
 
-            <div className="flex flex-wrap gap-1.5">
+            <div className="flex flex-wrap gap-1.5" role="group" aria-label="Tayyor limitlar">
               {[
                 { label: '0 (Bloklash)', val: '0' },
                 { label: '1 800 (3 daq)', val: '1800' },
@@ -1640,11 +1740,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onBackToApp }) =
               ].map((preset) => (
                 <button
                   key={preset.val}
+                  type="button"
+                  aria-pressed={userLimitInput === preset.val}
                   onClick={() => setUserLimitInput(preset.val)}
-                  className={`px-2.5 py-1 rounded-lg text-[11px] font-medium cursor-pointer border ${
+                  className={`px-3 py-1.5 min-h-8 rounded-lg text-xs font-medium cursor-pointer border motion-safe:transition-colors ${FOCUS_RING} ${
                     userLimitInput === preset.val
                       ? 'bg-[#1B4332] text-white border-[#1B4332]'
-                      : 'bg-gray-50 dark:bg-[#303134] text-gray-700 dark:text-gray-200 border-gray-200 dark:border-[#3c4043]'
+                      : 'bg-slate-50 dark:bg-[#303134] text-slate-700 dark:text-slate-200 border-slate-200 dark:border-[#4a4d51] hover:bg-slate-100 dark:hover:bg-[#3c4043]'
                   }`}
                 >
                   {preset.label}
@@ -1654,26 +1756,29 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onBackToApp }) =
 
             <div className="space-y-3">
               <div>
-                <label className="block text-[11px] font-semibold text-gray-500 dark:text-gray-400 mb-1">
+                <label htmlFor="user-limit-input" className="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1.5">
                   Token limiti (-1 = cheksiz)
                 </label>
                 <input
+                  id="user-limit-input"
                   type="number"
                   min={-1}
+                  autoFocus
                   value={userLimitInput}
                   onChange={(e) => setUserLimitInput(e.target.value)}
-                  className="w-full px-3 py-2 text-xs rounded-xl bg-gray-100 dark:bg-[#303134] focus:outline-none text-gray-900 dark:text-white"
+                  className={FIELD}
                 />
               </div>
 
               <div>
-                <label className="block text-[11px] font-semibold text-gray-500 dark:text-gray-400 mb-1">
+                <label htmlFor="user-period-input" className="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1.5">
                   Yangilanish davri
                 </label>
                 <select
+                  id="user-period-input"
                   value={userPeriodInput}
                   onChange={(e) => setUserPeriodInput(e.target.value as any)}
-                  className="w-full px-3 py-2 text-xs rounded-xl bg-gray-100 dark:bg-[#303134] focus:outline-none text-gray-900 dark:text-white"
+                  className={FIELD}
                 >
                   <option value="monthly">Oylik (Monthly)</option>
                   <option value="daily">Kunlik (Daily)</option>
@@ -1681,28 +1786,40 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onBackToApp }) =
                 </select>
               </div>
 
-              <label className="flex items-center gap-2 text-xs text-gray-700 dark:text-gray-300 cursor-pointer">
+              <label className="flex items-center gap-2.5 text-sm text-slate-700 dark:text-slate-300 cursor-pointer min-h-8">
                 <input
                   type="checkbox"
                   checked={userResetUsed}
                   onChange={(e) => setUserResetUsed(e.target.checked)}
-                  className="rounded"
+                  className="w-4 h-4 rounded accent-[#2D6A4F]"
                 />
                 <span>Sarflangan tokenni 0 ga tushirish</span>
               </label>
             </div>
 
+            {userLimitError && (
+              <p
+                role="alert"
+                className="px-3 py-2 rounded-lg text-xs font-medium bg-red-50 dark:bg-red-900/30 text-red-800 dark:text-red-300 border border-red-200 dark:border-red-800/70"
+              >
+                {userLimitError}
+              </p>
+            )}
+
             <div className="flex justify-end gap-2 pt-2">
               <button
+                type="button"
                 onClick={() => setEditingVoiceUser(null)}
-                className="px-3.5 py-2 rounded-xl text-xs font-medium bg-gray-100 dark:bg-[#303134] text-gray-700 dark:text-gray-300 cursor-pointer"
+                className={`px-4 py-2.5 rounded-xl text-sm font-medium bg-slate-100 dark:bg-[#303134] hover:bg-slate-200 dark:hover:bg-[#3c4043] text-slate-700 dark:text-slate-200 cursor-pointer ${FOCUS_RING}`}
               >
                 Bekor qilish
               </button>
               <button
+                type="button"
                 disabled={savingUserLimit}
                 onClick={async () => {
                   setSavingUserLimit(true);
+                  setUserLimitError(null);
                   try {
                     const parsed = parseInt(userLimitInput, 10);
                     await api.updateUserVoiceLimit(
@@ -1717,12 +1834,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onBackToApp }) =
                     setEditingVoiceUser(null);
                     fetchDashboard(days);
                   } catch (err: any) {
-                    alert(err.message || 'Xatolik');
+                    setUserLimitError(err.message || 'Xatolik');
                   } finally {
                     setSavingUserLimit(false);
                   }
                 }}
-                className="px-4 py-2 rounded-xl text-xs font-semibold bg-[#1B4332] hover:bg-[#2D6A4F] text-white cursor-pointer disabled:opacity-50"
+                className={`px-4 py-2.5 rounded-xl text-sm font-semibold bg-[#1B4332] hover:bg-[#2D6A4F] text-white cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${FOCUS_RING}`}
               >
                 {savingUserLimit ? 'Saqlanmoqda...' : 'Saqlash'}
               </button>

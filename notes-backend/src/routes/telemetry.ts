@@ -246,6 +246,96 @@ export async function recordSessionRoute(request: Request, env: Env): Promise<Re
 // Admin authentication guard is imported & re-exported from ../admin_auth.
 
 /* ------------------------------------------------------------------ */
+/* Counting rules                                                     */
+/* ------------------------------------------------------------------ */
+/*
+ * The admin panel counts PEOPLE, not raw device rows:
+ *   - people   = distinct accounts + distinct devices that never logged in
+ *   - accounts = distinct logged-in accounts      (same account on 2 devices = 1)
+ *   - guests   = people without an account        (people = accounts + guests, always)
+ *   - devices  = distinct install_id              (shown separately, never mixed in)
+ * A device that was used anonymously and later logged in is ONE person (the account),
+ * never one "guest" plus one "account".
+ */
+
+export interface ActivityRow {
+    day_bucket: string;
+    install_id: string;
+    user_id: number | null;
+    sessions_count: number;
+    duration_sec: number;
+}
+
+interface ActivityStats {
+    people: number;
+    accounts: number;
+    guests: number;
+    devices: number;
+    sessions_count: number;
+    total_duration_sec: number;
+}
+
+export function summarizeActivity(rows: ActivityRow[], fromBucket: string, toBucket: string): ActivityStats {
+    const people = new Set<string>();
+    const accounts = new Set<number>();
+    const devices = new Set<string>();
+    let sessions = 0;
+    let duration = 0;
+    for (const r of rows) {
+        if (r.day_bucket < fromBucket || r.day_bucket > toBucket) continue;
+        devices.add(r.install_id);
+        if (r.user_id !== null && r.user_id !== undefined) {
+            accounts.add(r.user_id);
+            people.add(`u${r.user_id}`);
+        } else {
+            people.add(`d${r.install_id}`);
+        }
+        sessions += r.sessions_count || 0;
+        duration += r.duration_sec || 0;
+    }
+    return {
+        people: people.size,
+        accounts: accounts.size,
+        guests: people.size - accounts.size,
+        devices: devices.size,
+        sessions_count: sessions,
+        total_duration_sec: duration,
+    };
+}
+
+/**
+ * JSON shape for one period. `active_devices` / `authenticated_devices` /
+ * `anonymous_devices` / `active_users` are kept as aliases for older clients.
+ */
+function periodShape(st: ActivityStats) {
+    return {
+        active_people: st.people,
+        active_accounts: st.accounts,
+        active_guests: st.guests,
+        active_devices: st.devices,
+        sessions_count: st.sessions_count,
+        total_duration_sec: st.total_duration_sec,
+        authenticated_devices: st.accounts,
+        anonymous_devices: st.guests,
+        active_users: st.accounts,
+    };
+}
+
+/** Summary card shape (DAU/WAU/MAU). `total/registered/anonymous` are legacy aliases. */
+function periodSummary(st: ActivityStats) {
+    return {
+        people: st.people,
+        accounts: st.accounts,
+        guests: st.guests,
+        devices: st.devices,
+        total: st.people,
+        registered: st.accounts,
+        anonymous: st.guests,
+        active_users: st.accounts,
+    };
+}
+
+/* ------------------------------------------------------------------ */
 /* GET /admin/dashboard                                               */
 /* ------------------------------------------------------------------ */
 
@@ -263,25 +353,36 @@ export async function adminDashboardRoute(request: Request, env: Env): Promise<R
     const rawDays = parseInt(url.searchParams.get('days') || '14', 10);
     const days = [7, 14, 30, 60, 90].includes(rawDays) ? rawDays : 14;
 
+    const DAY_MS = 24 * 60 * 60 * 1000;
     const now = Date.now();
     const todayBucket = toDayBucket(now);
     const fiveMinAgo = now - 5 * 60 * 1000;
-    const sevenDaysAgoBucket = toDayBucket(now - 6 * 24 * 60 * 60 * 1000);
-    const thirtyDaysAgoBucket = toDayBucket(now - 29 * 24 * 60 * 60 * 1000);
-    const rangeStartBucket = toDayBucket(now - (days - 1) * 24 * 60 * 60 * 1000);
+    const sevenDaysAgoBucket = toDayBucket(now - 6 * DAY_MS);
+    const thirtyDaysAgoBucket = toDayBucket(now - 29 * DAY_MS);
+    const rangeStartBucket = toDayBucket(now - (days - 1) * DAY_MS);
+    const eightWeeksAgoBucket = toDayBucket(now - 55 * DAY_MS);
+    const activityFromBucket = rangeStartBucket < eightWeeksAgoBucket ? rangeStartBucket : eightWeeksAgoBucket;
+    const rangeStartMs = now - (days - 1) * DAY_MS;
 
-    // 1. Overall counts
+    // Identity of a "person" (the thing the admin actually wants to count):
+    //   - an install that is linked to an account  -> that account  ('u<id>')
+    //   - an install that never logged in          -> the device    ('d<install_id>')
+    // The link is resolved at the install level (device_installs.user_id), so sessions
+    // recorded BEFORE the user logged in are attributed to the same account afterwards.
+    // This is what stops one device / one account from being counted as two people.
+    const PERSON_KEY_SQL = `COALESCE('u' || user_id, 'd' || install_id)`;
+
     const [
         usersCountRow,
         devicesSummaryRow,
         onlineNowRow,
-        dauRow,
-        wauRow,
-        mauRow,
-        todayUsageRow,
-        weekUsageRow,
+        totalPeopleRow,
         notesSummaryRow,
         imagesSummaryRow,
+        activityRes,
+        newPeopleRes,
+        newDevicesRes,
+        newUsersRes,
     ] = await Promise.all([
         env.DB.prepare('SELECT COUNT(*) AS cnt FROM users').first<{ cnt: number }>(),
         env.DB.prepare(
@@ -300,181 +401,91 @@ export async function adminDashboardRoute(request: Request, env: Env): Promise<R
             total_duration_sec: number;
         }>(),
         env.DB.prepare(
-            'SELECT COUNT(*) AS cnt FROM device_installs WHERE last_seen_at >= ?'
-        ).bind(fiveMinAgo).first<{ cnt: number }>(),
+            `SELECT COUNT(DISTINCT ${PERSON_KEY_SQL}) AS people, COUNT(*) AS devices
+             FROM device_installs WHERE last_seen_at >= ?`
+        ).bind(fiveMinAgo).first<{ people: number; devices: number }>(),
         env.DB.prepare(
-            `SELECT
-                COUNT(DISTINCT install_id) AS total,
-                COUNT(DISTINCT CASE WHEN user_id IS NOT NULL THEN install_id END) AS registered,
-                COUNT(DISTINCT CASE WHEN user_id IS NULL THEN install_id END) AS anonymous,
-                COUNT(DISTINCT user_id) AS active_users
-             FROM usage_sessions
-             WHERE day_bucket = ?`
-        ).bind(todayBucket).first<{ total: number; registered: number; anonymous: number; active_users: number }>(),
-        env.DB.prepare(
-            `SELECT
-                COUNT(DISTINCT install_id) AS total,
-                COUNT(DISTINCT CASE WHEN user_id IS NOT NULL THEN install_id END) AS registered,
-                COUNT(DISTINCT CASE WHEN user_id IS NULL THEN install_id END) AS anonymous,
-                COUNT(DISTINCT user_id) AS active_users
-             FROM usage_sessions
-             WHERE day_bucket >= ?`
-        ).bind(sevenDaysAgoBucket).first<{ total: number; registered: number; anonymous: number; active_users: number }>(),
-        env.DB.prepare(
-            `SELECT
-                COUNT(DISTINCT install_id) AS total,
-                COUNT(DISTINCT CASE WHEN user_id IS NOT NULL THEN install_id END) AS registered,
-                COUNT(DISTINCT CASE WHEN user_id IS NULL THEN install_id END) AS anonymous,
-                COUNT(DISTINCT user_id) AS active_users
-             FROM usage_sessions
-             WHERE day_bucket >= ?`
-        ).bind(thirtyDaysAgoBucket).first<{ total: number; registered: number; anonymous: number; active_users: number }>(),
-        env.DB.prepare(
-            `SELECT
-                COUNT(*) AS sessions_count,
-                COALESCE(SUM(duration_sec), 0) AS duration_sec
-             FROM usage_sessions
-             WHERE day_bucket = ?`
-        ).bind(todayBucket).first<{ sessions_count: number; duration_sec: number }>(),
-        env.DB.prepare(
-            `SELECT
-                COUNT(*) AS sessions_count,
-                COALESCE(SUM(duration_sec), 0) AS duration_sec
-             FROM usage_sessions
-             WHERE day_bucket >= ?`
-        ).bind(sevenDaysAgoBucket).first<{ sessions_count: number; duration_sec: number }>(),
+            `SELECT COUNT(DISTINCT ${PERSON_KEY_SQL}) AS people FROM device_installs`
+        ).first<{ people: number }>(),
         env.DB.prepare(
             'SELECT COUNT(*) AS cnt FROM notes WHERE deleted_at IS NULL AND is_trashed = 0'
         ).first<{ cnt: number }>(),
         env.DB.prepare(
             'SELECT COUNT(*) AS cnt, COALESCE(SUM(size_bytes), 0) AS total_bytes FROM images'
         ).first<{ cnt: number; total_bytes: number }>(),
+        // One row per (day, device, resolved account): small enough to aggregate in memory,
+        // and lets DAU / WAU / MAU / daily / weekly all use the exact same counting rules.
+        env.DB.prepare(
+            `SELECT
+                s.day_bucket AS day_bucket,
+                s.install_id AS install_id,
+                COALESCE(s.user_id, di.user_id) AS user_id,
+                COUNT(*) AS sessions_count,
+                COALESCE(SUM(s.duration_sec), 0) AS duration_sec
+             FROM usage_sessions s
+             LEFT JOIN device_installs di ON di.install_id = s.install_id
+             WHERE s.day_bucket >= ?
+             GROUP BY s.day_bucket, s.install_id, COALESCE(s.user_id, di.user_id)`
+        ).bind(activityFromBucket).all<ActivityRow>(),
+        // First time each person was ever seen (earliest install of that person).
+        env.DB.prepare(
+            `SELECT MIN(first_seen_at) AS first_seen_at
+             FROM device_installs
+             GROUP BY ${PERSON_KEY_SQL}
+             HAVING MIN(first_seen_at) >= ?`
+        ).bind(rangeStartMs - DAY_MS).all<{ first_seen_at: number }>(),
+        env.DB.prepare('SELECT first_seen_at FROM device_installs WHERE first_seen_at >= ?')
+            .bind(rangeStartMs - DAY_MS)
+            .all<{ first_seen_at: number }>(),
+        env.DB.prepare('SELECT created_at FROM users WHERE created_at >= ?')
+            .bind(rangeStartMs - DAY_MS)
+            .all<{ created_at: number }>(),
     ]);
 
+    const activityRows = activityRes.results || [];
+    const dauStats = summarizeActivity(activityRows, todayBucket, todayBucket);
+    const wauStats = summarizeActivity(activityRows, sevenDaysAgoBucket, todayBucket);
+    const mauStats = summarizeActivity(activityRows, thirtyDaysAgoBucket, todayBucket);
+
     // 2. Daily series for the selected `days` window
-    const dailyRowsRes = await env.DB
-        .prepare(
-            `SELECT
-                day_bucket,
-                COUNT(DISTINCT install_id) AS active_devices,
-                COUNT(DISTINCT CASE WHEN user_id IS NOT NULL THEN install_id END) AS authenticated_devices,
-                COUNT(DISTINCT CASE WHEN user_id IS NULL THEN install_id END) AS anonymous_devices,
-                COUNT(DISTINCT user_id) AS active_users,
-                COUNT(*) AS sessions_count,
-                COALESCE(SUM(duration_sec), 0) AS total_duration_sec
-             FROM usage_sessions
-             WHERE day_bucket >= ?
-             GROUP BY day_bucket
-             ORDER BY day_bucket ASC`
-        )
-        .bind(rangeStartBucket)
-        .all<{
-            day_bucket: string;
-            active_devices: number;
-            authenticated_devices: number;
-            anonymous_devices: number;
-            active_users: number;
-            sessions_count: number;
-            total_duration_sec: number;
-        }>();
-
-    // New devices per day
-    const rangeStartMs = now - (days - 1) * 24 * 60 * 60 * 1000;
-    const newDevicesRes = await env.DB
-        .prepare('SELECT first_seen_at FROM device_installs WHERE first_seen_at >= ?')
-        .bind(rangeStartMs - 24 * 60 * 60 * 1000)
-        .all<{ first_seen_at: number }>();
-
-    const newUsersRes = await env.DB
-        .prepare('SELECT created_at FROM users WHERE created_at >= ?')
-        .bind(rangeStartMs - 24 * 60 * 60 * 1000)
-        .all<{ created_at: number }>();
-
-    const newDevicesByDay = new Map<string, number>();
-    for (const r of (newDevicesRes.results || [])) {
-        const b = toDayBucket(r.first_seen_at);
-        newDevicesByDay.set(b, (newDevicesByDay.get(b) || 0) + 1);
-    }
-
-    const newUsersByDay = new Map<string, number>();
-    for (const r of (newUsersRes.results || [])) {
-        const b = toDayBucket(r.created_at);
-        newUsersByDay.set(b, (newUsersByDay.get(b) || 0) + 1);
-    }
-
-    const dailyMap = new Map<string, any>();
-    for (const r of (dailyRowsRes.results || [])) {
-        dailyMap.set(r.day_bucket, r);
-    }
+    const countByDay = (values: number[]) => {
+        const m = new Map<string, number>();
+        for (const v of values) {
+            const b = toDayBucket(v);
+            m.set(b, (m.get(b) || 0) + 1);
+        }
+        return m;
+    };
+    const newPeopleByDay = countByDay((newPeopleRes.results || []).map(r => r.first_seen_at));
+    const newDevicesByDay = countByDay((newDevicesRes.results || []).map(r => r.first_seen_at));
+    const newUsersByDay = countByDay((newUsersRes.results || []).map(r => r.created_at));
 
     const dailySeries = [];
     for (let i = days - 1; i >= 0; i--) {
-        const dayTs = now - i * 24 * 60 * 60 * 1000;
-        const bucket = toDayBucket(dayTs);
-        const row = dailyMap.get(bucket);
+        const bucket = toDayBucket(now - i * DAY_MS);
+        const st = summarizeActivity(activityRows, bucket, bucket);
         dailySeries.push({
             date: bucket,
-            active_devices: row?.active_devices ?? 0,
-            authenticated_devices: row?.authenticated_devices ?? 0,
-            anonymous_devices: row?.anonymous_devices ?? 0,
-            active_users: row?.active_users ?? 0,
-            sessions_count: row?.sessions_count ?? 0,
-            total_duration_sec: row?.total_duration_sec ?? 0,
+            ...periodShape(st),
+            new_people: newPeopleByDay.get(bucket) ?? 0,
             new_devices: newDevicesByDay.get(bucket) ?? 0,
             new_users: newUsersByDay.get(bucket) ?? 0,
         });
     }
 
     // 3. Weekly reports (last 8 weeks)
-    const eightWeeksAgoBucket = toDayBucket(now - 55 * 24 * 60 * 60 * 1000);
-    const allRecentSessionsRes = await env.DB
-        .prepare(
-            `SELECT install_id, user_id, duration_sec, day_bucket
-             FROM usage_sessions
-             WHERE day_bucket >= ?`
-        )
-        .bind(eightWeeksAgoBucket)
-        .all<{ install_id: string; user_id: number | null; duration_sec: number; day_bucket: string }>();
-
-    const recentSessionsList = allRecentSessionsRes.results || [];
     const weeklySeries = [];
     for (let w = 7; w >= 0; w--) {
-        const endTs = now - w * 7 * 24 * 60 * 60 * 1000;
-        const startTs = endTs - 6 * 24 * 60 * 60 * 1000;
+        const endTs = now - w * 7 * DAY_MS;
+        const startTs = endTs - 6 * DAY_MS;
         const startBucket = toDayBucket(startTs);
         const endBucket = toDayBucket(endTs);
-
-        const devicesSet = new Set<string>();
-        const authDevicesSet = new Set<string>();
-        const anonDevicesSet = new Set<string>();
-        const usersSet = new Set<number>();
-        let sessionsCount = 0;
-        let durationSec = 0;
-
-        for (const s of recentSessionsList) {
-            if (s.day_bucket >= startBucket && s.day_bucket <= endBucket) {
-                sessionsCount++;
-                durationSec += s.duration_sec || 0;
-                devicesSet.add(s.install_id);
-                if (s.user_id !== null) {
-                    authDevicesSet.add(s.install_id);
-                    usersSet.add(s.user_id);
-                } else {
-                    anonDevicesSet.add(s.install_id);
-                }
-            }
-        }
-
+        const st = summarizeActivity(activityRows, startBucket, endBucket);
         weeklySeries.push({
             week_start: startBucket,
             week_end: endBucket,
             label: `${startBucket.slice(5)} — ${endBucket.slice(5)}`,
-            active_devices: devicesSet.size,
-            authenticated_devices: authDevicesSet.size,
-            anonymous_devices: anonDevicesSet.size,
-            active_users: usersSet.size,
-            sessions_count: sessionsCount,
-            total_duration_sec: durationSec,
+            ...periodShape(st),
         });
     }
 
@@ -537,7 +548,7 @@ export async function adminDashboardRoute(request: Request, env: Env): Promise<R
                 locale, first_seen_at, last_seen_at, total_sessions, total_duration_sec
              FROM device_installs
              ORDER BY last_seen_at DESC
-             LIMIT 300`
+             LIMIT 1000`
         ).all<{
             install_id: string;
             user_id: number | null;
@@ -589,15 +600,40 @@ export async function adminDashboardRoute(request: Request, env: Env): Promise<R
         userEmailMap.set(u.id, u.email);
     }
 
+    // A physical device that was reinstalled / had its data cleared gets a NEW install_id,
+    // so the same phone shows up several times. Installs of one account with the same
+    // platform + model are treated as ONE device (the most recently seen install wins).
+    const deviceKey = (d: { platform: string; device_model: string }) => `${d.platform}|${d.device_model}`;
+
     const usersTable = (usersRes.results || []).map(u => {
-        const uDevices = devicesByUser.get(u.id) || [];
+        const uInstalls = devicesByUser.get(u.id) || [];
         const noteStats = notesByUser.get(u.id) || { notes_count: 0, last_note_at: 0 };
         const imgStats = imagesByUser.get(u.id) || { images_count: 0, storage_bytes: 0 };
 
-        const lastDeviceSeen = uDevices.reduce((max, d) => Math.max(max, d.last_seen_at), 0);
+        const lastDeviceSeen = uInstalls.reduce((max, d) => Math.max(max, d.last_seen_at), 0);
         const lastSeenAt = Math.max(lastDeviceSeen, noteStats.last_note_at, u.created_at);
-        const totalSessions = uDevices.reduce((sum, d) => sum + (d.total_sessions || 0), 0);
-        const totalDurationSec = uDevices.reduce((sum, d) => sum + (d.total_duration_sec || 0), 0);
+        const totalSessions = uInstalls.reduce((sum, d) => sum + (d.total_sessions || 0), 0);
+        const totalDurationSec = uInstalls.reduce((sum, d) => sum + (d.total_duration_sec || 0), 0);
+
+        const grouped = new Map<string, {
+            latest: (typeof uInstalls)[number];
+            installs: number;
+            sessions: number;
+            duration: number;
+        }>();
+        for (const d of uInstalls) {
+            const k = deviceKey(d);
+            const g = grouped.get(k);
+            if (!g) {
+                grouped.set(k, { latest: d, installs: 1, sessions: d.total_sessions || 0, duration: d.total_duration_sec || 0 });
+            } else {
+                g.installs += 1;
+                g.sessions += d.total_sessions || 0;
+                g.duration += d.total_duration_sec || 0;
+                if (d.last_seen_at > g.latest.last_seen_at) g.latest = d;
+            }
+        }
+        const uniqueDevices = [...grouped.values()].sort((a, b) => b.latest.last_seen_at - a.latest.last_seen_at);
 
         return {
             id: u.id,
@@ -607,16 +643,18 @@ export async function adminDashboardRoute(request: Request, env: Env): Promise<R
             is_online: lastDeviceSeen >= fiveMinAgo,
             total_sessions: totalSessions,
             total_duration_sec: totalDurationSec,
-            devices_count: uDevices.length,
-            devices: uDevices.map(d => ({
-                install_id: d.install_id,
-                platform: d.platform,
-                device_model: d.device_model,
-                os_version: d.os_version,
-                app_version: d.app_version,
-                last_seen_at: d.last_seen_at,
-                total_duration_sec: d.total_duration_sec,
-                total_sessions: d.total_sessions,
+            devices_count: uniqueDevices.length,
+            installs_count: uInstalls.length,
+            devices: uniqueDevices.map(g => ({
+                install_id: g.latest.install_id,
+                platform: g.latest.platform,
+                device_model: g.latest.device_model,
+                os_version: g.latest.os_version,
+                app_version: g.latest.app_version,
+                last_seen_at: g.latest.last_seen_at,
+                total_duration_sec: g.duration,
+                total_sessions: g.sessions,
+                installs_count: g.installs,
             })),
             notes_count: noteStats.notes_count,
             images_count: imgStats.images_count,
@@ -632,11 +670,21 @@ export async function adminDashboardRoute(request: Request, env: Env): Promise<R
     usersTable.sort((a, b) => b.last_seen_at - a.last_seen_at);
 
     // 6. All Devices table (including both Registered and Anonymous devices!)
-    const devicesTable = allDevices.map(d => ({
+    // `allDevices` is ordered by last_seen_at DESC, so the first install of each
+    // (user, platform, model) group is the live one; later ones are stale reinstalls.
+    const liveInstallByGroup = new Map<string, string>();
+    for (const d of allDevices) {
+        if (d.user_id === null) continue;
+        const k = `${d.user_id}|${deviceKey(d)}`;
+        if (!liveInstallByGroup.has(k)) liveInstallByGroup.set(k, d.install_id);
+    }
+
+    const devicesTable = allDevices.slice(0, 500).map(d => ({
         install_id: d.install_id,
         user_id: d.user_id,
         user_email: d.user_id ? (userEmailMap.get(d.user_id) || `User #${d.user_id}`) : null,
         is_anonymous: d.user_id === null,
+        is_stale_install: d.user_id !== null && liveInstallByGroup.get(`${d.user_id}|${deviceKey(d)}`) !== d.install_id,
         platform: d.platform,
         device_model: d.device_model,
         os_version: d.os_version,
@@ -677,33 +725,20 @@ export async function adminDashboardRoute(request: Request, env: Env): Promise<R
         voice_settings: voiceSettings,
         summary: {
             total_users: usersCountRow?.cnt ?? 0,
+            total_people: totalPeopleRow?.people ?? 0,
             total_voice_tokens_used: totalVoiceTokensUsed,
             total_devices: devicesSummaryRow?.total_devices ?? 0,
             registered_devices: devicesSummaryRow?.registered_devices ?? 0,
             anonymous_devices: devicesSummaryRow?.anonymous_devices ?? 0,
-            online_now_devices: onlineNowRow?.cnt ?? 0,
-            dau: {
-                total: dauRow?.total ?? 0,
-                registered: dauRow?.registered ?? 0,
-                anonymous: dauRow?.anonymous ?? 0,
-                active_users: dauRow?.active_users ?? 0,
-            },
-            wau: {
-                total: wauRow?.total ?? 0,
-                registered: wauRow?.registered ?? 0,
-                anonymous: wauRow?.anonymous ?? 0,
-                active_users: wauRow?.active_users ?? 0,
-            },
-            mau: {
-                total: mauRow?.total ?? 0,
-                registered: mauRow?.registered ?? 0,
-                anonymous: mauRow?.anonymous ?? 0,
-                active_users: mauRow?.active_users ?? 0,
-            },
-            today_sessions: todayUsageRow?.sessions_count ?? 0,
-            today_duration_sec: todayUsageRow?.duration_sec ?? 0,
-            week_sessions: weekUsageRow?.sessions_count ?? 0,
-            week_duration_sec: weekUsageRow?.duration_sec ?? 0,
+            online_now_people: onlineNowRow?.people ?? 0,
+            online_now_devices: onlineNowRow?.devices ?? 0,
+            dau: periodSummary(dauStats),
+            wau: periodSummary(wauStats),
+            mau: periodSummary(mauStats),
+            today_sessions: dauStats.sessions_count,
+            today_duration_sec: dauStats.total_duration_sec,
+            week_sessions: wauStats.sessions_count,
+            week_duration_sec: wauStats.total_duration_sec,
             total_sessions: totalSessions,
             total_duration_sec: totalDurationSec,
             avg_session_duration_sec: avgSessionDurationSec,
