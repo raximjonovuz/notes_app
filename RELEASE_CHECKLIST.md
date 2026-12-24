@@ -23,3 +23,12 @@
 - Eski ilova versiyasi ovozli blokni tanimaydi va qaydni tahrirlasa uni o'chirishi mumkin.
 - AI yozish internetsiz ishlamaydi.
 - Juda eski formatdagi qayd web'da tahrirlansa, bezagi yo'qoladi.
+
+# Keyingi versiya (v15 dan keyingi) chiqarish tartibi (2026-12-24)
+- [ ] `versionCode` 15 dan katta bo'lsin (Play bir xil raqamni ikki marta qabul qilmaydi).
+- [ ] Avval server va web'ni joylash, keyin ilova. Eski ilova yangi server bilan ham ishlaydi.
+      Yangi ilova eski server bilan: "Hisobni o'chirish" ishlamaydi, sessiya yangilanmaydi.
+- [ ] Yangi migratsiya yo'q.
+- [ ] Play Console → App content → Data deletion: `https://notes.raximjonov.uz/delete-account.html`
+- [ ] Internal testing'da haqiqiy telefonda: Google bilan kirish, telefon + web'da bir qaydni tahrirlash,
+      eslatma (telefonni o'chirib-yoqib), test hisobni o'chirish.

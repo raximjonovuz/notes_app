@@ -13,7 +13,8 @@ interface SettingsModalProps {
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose }) => {
   const { theme, setTheme } = useTheme();
-  const { user, isAuthenticated } = useAuth();
+  const { user, isAuthenticated, deleteAccount } = useAuth();
+  const [isDeleting, setIsDeleting] = useState(false);
   const { language, setLanguage, t } = useLanguage();
 
   const [selectedTheme, setSelectedTheme] = useState<ThemeMode>(theme);
@@ -41,6 +42,19 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose })
     setLanguage(selectedLang);
     localStorage.setItem('notes_setting_move_checked', String(moveCheckedToBottom));
     onClose();
+  };
+
+  const handleDeleteAccount = async () => {
+    if (!user || !window.confirm(t.deleteAccountConfirm(user.email))) return;
+    setIsDeleting(true);
+    try {
+      await deleteAccount();
+      onClose();
+    } catch {
+      window.alert(t.deleteAccountFailed);
+    } finally {
+      setIsDeleting(false);
+    }
   };
 
   return (
@@ -167,6 +181,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose })
                 </p>
               </div>
             </div>
+            {isAuthenticated && user && (
+              <button
+                type="button"
+                onClick={handleDeleteAccount}
+                disabled={isDeleting}
+                className="mt-3 px-3 py-2 text-sm font-medium text-red-700 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 rounded-lg disabled:opacity-50 cursor-pointer"
+              >
+                {t.deleteAccountButton}
+              </button>
+            )}
           </div>
         </div>
 

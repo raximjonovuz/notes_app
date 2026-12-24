@@ -21,6 +21,7 @@ interface AuthContextType {
   closeLoginModal: () => void;
   isLoginModalOpen: boolean;
   logout: () => Promise<void>;
+  deleteAccount: () => Promise<void>;
   clearError: () => void;
 }
 
@@ -86,9 +87,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       try {
         const currentUser = await api.getMe();
         setUser(currentUser);
+        await api.refreshToken().catch(() => {});
       } catch {
-        clearAuthSession();
-        setUser(null);
+        // Offline or a server hiccup is no reason to sign out. A rejected
+        // token is handled by the notes:unauthorized event.
       } finally {
         setIsLoading(false);
       }
@@ -124,6 +126,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   };
 
+  const deleteAccount = async () => {
+    await api.deleteAccount();
+    setUser(null);
+  };
+
   return (
     <AuthContext.Provider
       value={{
@@ -136,6 +143,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         closeLoginModal,
         isLoginModalOpen,
         logout,
+        deleteAccount,
         clearError,
       }}
     >

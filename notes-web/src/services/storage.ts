@@ -157,7 +157,10 @@ const unsyncedKey = () => {
   return `notes_unsynced_${raw ? JSON.parse(raw).id : 'none'}`;
 };
 
-export function getUnsyncedNotes(): Record<string, Note> {
+/** A note waiting to be sent, and whether its text (not only star, colour or trash) changed. */
+export type UnsyncedNote = Note & { textChanged?: boolean };
+
+export function getUnsyncedNotes(): Record<string, UnsyncedNote> {
   try {
     return JSON.parse(localStorage.getItem(unsyncedKey()) || '{}');
   } catch {
@@ -165,7 +168,7 @@ export function getUnsyncedNotes(): Record<string, Note> {
   }
 }
 
-export function setUnsyncedNote(id: string, note: Note | null): void {
+export function setUnsyncedNote(id: string, note: UnsyncedNote | null): void {
   const all = getUnsyncedNotes();
   if (note) all[id] = note;
   else delete all[id];

@@ -546,7 +546,7 @@ export async function upsertNote(request: Request, userId: number, env: Env): Pr
     // can't leave a change_log row pointing at a stale notes row.
     const finalBgColor = backgroundColor > 0 ? backgroundColor : colorKeyToIndex(backgroundColorKey);
 
-    await env.DB.batch([
+    const written = await env.DB.batch([
         env.DB.prepare(
             `INSERT INTO notes (id, user_id, title, content, created_at, updated_at,
                                 client_created_at, client_updated_at, change_id,
@@ -563,7 +563,7 @@ export async function upsertNote(request: Request, userId: number, env: Env): Pr
                 is_favorite = excluded.is_favorite,
                 is_trashed = excluded.is_trashed,
                 background_color = excluded.background_color
-             WHERE user_id = excluded.user_id`
+             WHERE user_id = excluded.user_id AND change_id <= ?`
         ).bind(id, userId, title, content,
                // A4: created_at must come from clientCreated, not
                // clientUpdated — the latter is the modification time.
@@ -571,7 +571,10 @@ export async function upsertNote(request: Request, userId: number, env: Env): Pr
                clientCreated, clientUpdated,
                isFavorite, isTrashed, finalBgColor,
                // A3: 1 to un-delete, 0 to keep the tombstone.
-               shouldUndelete ? 1 : 0),
+               shouldUndelete ? 1 : 0,
+               // The version check above and this write are two steps. Another
+               // device can save in between, so the write checks again.
+               baseChangeId ?? Number.MAX_SAFE_INTEGER),
         env.DB.prepare(
             'INSERT INTO change_log (user_id, note_id, op) VALUES (?, ?, ?)'
         ).bind(userId, id, 'upsert'),
@@ -589,6 +592,9 @@ export async function upsertNote(request: Request, userId: number, env: Env): Pr
         .bind(id, userId)
         .first<any>();
     if (!saved) return errorResponse('Failed to save note', 500);
+    if (baseChangeId !== null && written?.[0]?.meta?.changes === 0) {
+        return jsonResponse({ error: 'Conflict', conflict: true, note: rowToNote(saved) }, 409);
+    }
 
     // Bind any uploaded images belonging to this user whose r2_key is
     // referenced in the note content so orphan cleanup knows they are in use.

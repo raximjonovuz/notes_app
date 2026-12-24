@@ -25,6 +25,8 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.DeleteForever
+import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Palette
@@ -107,6 +109,43 @@ fun SettingsScreen(
         factory = AuthViewModel.factory(context.applicationContext as Application)
     )
     val authState by authViewModel.state.collectAsStateWithLifecycle()
+    val sessionExpired by AuthStore.sessionExpired.collectAsStateWithLifecycle()
+    var dailyReminder by remember { mutableStateOf(com.example.notes.work.ReminderConfig.isEnabled(context)) }
+    val askForNotifications = com.example.notes.ui.components.rememberNotificationRequest()
+    var confirmDeleteAccount by remember { mutableStateOf(false) }
+    var deletingAccount by remember { mutableStateOf(false) }
+
+    if (confirmDeleteAccount) {
+        AlertDialog(
+            onDismissRequest = { if (!deletingAccount) confirmDeleteAccount = false },
+            title = { Text(s.deleteAccountTitle) },
+            text = { Text(authState.activeEmail.orEmpty() + "\n\n" + s.deleteAccountBody) },
+            confirmButton = {
+                TextButton(
+                    enabled = !deletingAccount,
+                    onClick = {
+                        deletingAccount = true
+                        val app = context.applicationContext as com.example.notes.NotesApplication
+                        authViewModel.deleteAccount(app.database.noteDao()) { ok ->
+                            deletingAccount = false
+                            confirmDeleteAccount = false
+                            android.widget.Toast.makeText(
+                                context,
+                                if (ok) s.accountDeleted else s.deleteAccountFailed,
+                                android.widget.Toast.LENGTH_LONG
+                            ).show()
+                            if (ok && AuthStore.getActive(context) == null) onRequireLogin()
+                        }
+                    }
+                ) { Text(s.deleteAccount, color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = {
+                TextButton(enabled = !deletingAccount, onClick = { confirmDeleteAccount = false }) {
+                    Text(s.cancel)
+                }
+            }
+        )
+    }
 
     Scaffold(
         topBar = {
@@ -450,7 +489,38 @@ fun SettingsScreen(
                         icon = Icons.Filled.Add,
                         onClick = onLoginClick
                     )
+                    if (authState.activeEmail != null) {
+                        HorizontalDivider(
+                            modifier = Modifier.padding(horizontal = 16.dp),
+                            color = MaterialTheme.colorScheme.outlineVariant
+                        )
+                        SettingsGroupAction(
+                            label = s.deleteAccount,
+                            icon = Icons.Filled.DeleteForever,
+                            onClick = {
+                                // The server has to recognise the user to delete the account.
+                                if (sessionExpired) onLoginClick() else confirmDeleteAccount = true
+                            },
+                            tint = MaterialTheme.colorScheme.error
+                        )
+                    }
                 }
+            }
+
+            /* ---------------- Notifications ---------------- */
+            Spacer(Modifier.height(24.dp))
+            SettingsGroup {
+                SettingsSwitchRow(
+                    icon = Icons.Filled.Notifications,
+                    title = s.dailyReminderTitle,
+                    subtitle = s.dailyReminderSubtitle,
+                    checked = dailyReminder,
+                    onCheckedChange = { enabled ->
+                        dailyReminder = enabled
+                        com.example.notes.work.ReminderConfig.setEnabled(context, enabled)
+                        if (enabled) askForNotifications()
+                    }
+                )
             }
 
             /* ---------------- Contact ---------------- */

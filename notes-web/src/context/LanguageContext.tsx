@@ -95,6 +95,9 @@ export interface WebTranslations {
   activeAccountSessionInfo: (email: string) => string;
   encryptedStorageNotice: string;
   cancelButton: string;
+  deleteAccountButton: string;
+  deleteAccountConfirm: (email: string) => string;
+  deleteAccountFailed: string;
   saveButton: string;
 
   // Color Palette Labels
@@ -182,6 +185,10 @@ const uzTranslations: WebTranslations = {
     `Faol hisob: ${email}. Oxirgi faollikdan keyin 3 kun davomida kirmasangiz, sessiya xavfsizlik uchun tozalanadi.`,
   encryptedStorageNotice: 'Qaydlaringiz xavfsiz shifrlangan holatda saqlanadi.',
   cancelButton: 'Bekor qilish',
+  deleteAccountButton: "Hisobni o'chirish",
+  deleteAccountConfirm: (email) =>
+    `${email} hisobidagi barcha qaydlar, rasmlar va ovozli yozuvlar butunlay o'chadi. Buni qaytarib bo'lmaydi. Davom etasizmi?`,
+  deleteAccountFailed: "Hisob o'chirilmadi. Qayta urinib ko'ring.",
   saveButton: 'Saqlash',
 
   colors: {
@@ -289,6 +296,10 @@ const ruTranslations: WebTranslations = {
     `Активный аккаунт: ${email}. При отсутствии активности в течение 3 дней сессия очищается в целях безопасности.`,
   encryptedStorageNotice: 'Ваши заметки хранятся в зашифрованном виде.',
   cancelButton: 'Отмена',
+  deleteAccountButton: 'Удалить аккаунт',
+  deleteAccountConfirm: (email) =>
+    `Все заметки, фото и голосовые записи аккаунта ${email} будут удалены навсегда. Отменить это нельзя. Продолжить?`,
+  deleteAccountFailed: 'Не удалось удалить аккаунт. Попробуйте снова.',
   saveButton: 'Сохранить',
 
   colors: {
@@ -396,6 +407,10 @@ const enTranslations: WebTranslations = {
     `Active account: ${email}. After 3 days of inactivity, the session is cleared for security.`,
   encryptedStorageNotice: 'Your notes are stored securely.',
   cancelButton: 'Cancel',
+  deleteAccountButton: 'Delete account',
+  deleteAccountConfirm: (email) =>
+    `All notes, photos and voice recordings in ${email} will be deleted permanently. This can't be undone. Continue?`,
+  deleteAccountFailed: 'The account was not deleted. Please try again.',
   saveButton: 'Save',
 
   colors: {

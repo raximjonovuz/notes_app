@@ -125,6 +125,26 @@ class AuthRepository(
     }
 
     /**
+     * Deletes the active account on the server, then its notes and session on
+     * this phone. Nothing local is touched unless the server confirmed.
+     */
+    suspend fun deleteActiveAccount(noteDao: com.example.notes.data.local.NoteDao): Result<Unit> =
+        withContext(Dispatchers.IO) {
+            val session = AuthStore.getActive(context)
+                ?: return@withContext Result.failure(IllegalStateException("not signed in"))
+            ApiClient.deleteAccount().onSuccess {
+                val scheduler = com.example.notes.alarm.NoteAlarmScheduler(context)
+                noteDao.getAllNotesSnapshot(session.userId)
+                    .filter { it.reminderAt != null }
+                    .forEach { scheduler.cancelReminder(it.id) }
+                noteDao.deleteAllForUser(session.userId)
+                com.example.notes.data.local.SyncStore.setLastCursor(context, session.userId, 0L)
+                AuthStore.remove(context, session.email)
+                onSessionChanged()
+            }
+        }
+
+    /**
      * Removes every saved session and clears the bearer token. Also
      * notifies the server so the tokens get revoked (best-effort).
      */

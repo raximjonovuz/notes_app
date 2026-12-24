@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useEffect, useState, useCallback, useMemo } from 'react';
+import React, { createContext, useContext, useEffect, useState, useCallback, useMemo, useRef } from 'react';
 import type { Note, NoteColorKey } from '../types/note';
 import { api } from '../services/api';
 import { useAuth } from './AuthContext';
@@ -10,7 +10,6 @@ import {
   setGuestNotes,
   clearGuestNotes,
   getUnsyncedNotes,
-  setUnsyncedNote,
   getPinnedIds,
   setPinnedIds,
 } from '../services/storage';
@@ -82,6 +81,61 @@ export const NotesProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [syncError, setSyncError] = useState<string | null>(null);
   const [pinnedIds, setPinnedState] = useState<Set<string>>(getPinnedIds);
 
+  // Always the latest notes, also between a change and the next render. State
+  // updaters may run later, so nothing that is sent may be computed in them.
+  const notesRef = useRef(notes);
+  const commit = useCallback(
+    (next: Note[]) => {
+      notesRef.current = next;
+      setNotes(next);
+      if (isAuthenticated) setCachedNotes(next);
+      else setGuestNotes(next);
+    },
+    [isAuthenticated]
+  );
+
+  /** Sends one note and takes over what the server answered. */
+  const persist = useCallback(
+    async (note: Note, textChanged: boolean) => {
+      const { note: saved, copy } = await api.saveNote(note, textChanged);
+      const current = notesRef.current.find((n) => n.id === note.id);
+      let next = notesRef.current;
+      if (saved.deleted_at) {
+        next = next.filter((n) => n.id !== note.id);
+      } else if (current) {
+        // Edited again while this was on its way: keep the newer edit, but
+        // remember which version it is now based on.
+        const merged =
+          current.updated_at === note.updated_at
+            ? { ...saved, isPinned: current.isPinned }
+            : { ...current, change_id: saved.change_id };
+        next = next.map((n) => (n.id === note.id ? merged : n));
+      }
+      if (copy) next = [{ ...copy, isPinned: false }, ...next];
+      commit(next);
+    },
+    [commit]
+  );
+
+  /** Applies a change on screen at once, then sends it. */
+  const update = useCallback(
+    async (id: string, change: (n: Note) => Note, textChanged: boolean) => {
+      const target = notesRef.current.find((n) => n.id === id);
+      if (!target) return;
+      const now = Date.now();
+      const changed = { ...change(target), updated_at: now, client_updated_at: now };
+      commit(notesRef.current.map((n) => (n.id === id ? changed : n)));
+      if (!isAuthenticated) return;
+      try {
+        await persist(changed, textChanged);
+      } catch (e) {
+        console.error('Failed to sync note:', e);
+        setSyncError(t.savedOfflineNotice);
+      }
+    },
+    [commit, persist, isAuthenticated, t.savedOfflineNotice]
+  );
+
   const setAndSaveViewMode = (mode: ViewMode) => {
     setViewMode(mode);
     localStorage.setItem('notes_view_mode', mode);
@@ -92,7 +146,7 @@ export const NotesProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     if (!isAuthenticated) {
       const guest = getGuestNotes();
       const pins = getPinnedIds();
-      setNotes(guest.map((n) => ({ ...n, isPinned: pins.has(n.id) })));
+      commit(guest.map((n) => ({ ...n, isPinned: pins.has(n.id) })));
       return;
     }
 
@@ -118,28 +172,30 @@ export const NotesProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       const pins = getPinnedIds();
       const serverNotes = res.notes || [];
 
-      // 3. Send edits that failed earlier, unless the server has something newer.
+      // 3. Send edits that did not reach the server earlier. Conflicts with
+      // newer versions are resolved while sending, so none is dropped here.
       const byId = new Map(serverNotes.map((n) => [n.id, n]));
       for (const pending of Object.values(getUnsyncedNotes())) {
-        const server = byId.get(pending.id);
-        if (server && (server.client_updated_at ?? 0) >= (pending.updated_at ?? 0)) {
-          setUnsyncedNote(pending.id, null);
-          continue;
-        }
+        const { textChanged = true, ...note } = pending;
         try {
-          byId.set(pending.id, (await api.saveNote(pending)).note);
+          const { note: saved, copy } = await api.saveNote(note, textChanged);
+          if (saved.deleted_at) byId.delete(note.id);
+          else byId.set(note.id, saved);
+          if (copy) byId.set(copy.id, copy);
         } catch {
-          byId.set(pending.id, pending); // still offline: keep showing the edit
+          byId.set(note.id, note); // still offline: keep showing the edit
         }
       }
+
+      // Anything typed while this sync was running is newer than its result.
+      for (const { textChanged: _, ...note } of Object.values(getUnsyncedNotes())) byId.set(note.id, note);
 
       const merged = [...byId.values()].map((n) => ({
         ...n,
         isPinned: pins.has(n.id),
       }));
 
-      setNotes(merged);
-      setCachedNotes(merged);
+      commit(merged);
       setLastSyncTime(new Date());
     } catch (e: any) {
       console.error('Notes sync error:', e);
@@ -147,51 +203,48 @@ export const NotesProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     } finally {
       setIsSyncing(false);
     }
-  }, [isAuthenticated, t.syncErrorFallback]);
+  }, [isAuthenticated, commit, t.syncErrorFallback]);
 
   // When auth changes, load cache or trigger sync
   useEffect(() => {
     if (isAuthenticated) {
-      // First populate from cache
       const cached = getCachedNotes();
       if (cached.length > 0) {
         const pins = getPinnedIds();
-        setNotes(cached.map((n) => ({ ...n, isPinned: pins.has(n.id) })));
+        commit(cached.map((n) => ({ ...n, isPinned: pins.has(n.id) })));
       }
-      // Then sync from remote
-      syncNow();
-    } else {
-      const guest = getGuestNotes();
-      const pins = getPinnedIds();
-      setNotes(guest.map((n) => ({ ...n, isPinned: pins.has(n.id) })));
     }
-  }, [isAuthenticated, user?.id, syncNow]);
+    syncNow();
+  }, [isAuthenticated, user?.id, syncNow, commit]);
+
+  // A tab left open for hours shows old notes: refresh when the user returns.
+  const lastFocusSync = useRef(Date.now());
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    const onVisible = () => {
+      if (document.visibilityState !== 'visible' || Date.now() - lastFocusSync.current < 30_000) return;
+      lastFocusSync.current = Date.now();
+      syncNow();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    window.addEventListener('online', syncNow);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener('online', syncNow);
+    };
+  }, [isAuthenticated, syncNow]);
 
   // Persist pinned state
-  const togglePin = useCallback((id: string) => {
-    setPinnedState((prev) => {
-      const next = new Set(prev);
-      if (next.has(id)) {
-        next.delete(id);
-      } else {
-        next.add(id);
-      }
+  const togglePin = useCallback(
+    (id: string) => {
+      const next = getPinnedIds();
+      if (!next.delete(id)) next.add(id);
       setPinnedIds(next);
-
-      // Update notes state
-      setNotes((currentNotes) => {
-        const updated = currentNotes.map((n) => (n.id === id ? { ...n, isPinned: next.has(id) } : n));
-        if (isAuthenticated) {
-          setCachedNotes(updated);
-        } else {
-          setGuestNotes(updated);
-        }
-        return updated;
-      });
-
-      return next;
-    });
-  }, [isAuthenticated]);
+      setPinnedState(next);
+      commit(notesRef.current.map((n) => (n.id === id ? { ...n, isPinned: next.has(id) } : n)));
+    },
+    [commit]
+  );
 
   // Add Note
   const addNote = useCallback(
@@ -237,28 +290,11 @@ export const NotesProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       }
 
       // Optimistic update
-      setNotes((prev) => {
-        const nextNotes = [newNote, ...prev];
-        if (isAuthenticated) {
-          setCachedNotes(nextNotes);
-        } else {
-          setGuestNotes(nextNotes);
-        }
-        return nextNotes;
-      });
+      commit([newNote, ...notesRef.current]);
 
       if (isAuthenticated) {
         try {
-          const res = await api.saveNote(newNote);
-          if (res?.note) {
-            setNotes((prev) => {
-              const updated = prev.map((n) =>
-                n.id === newId ? { ...res.note, isPinned: isPinned || false } : n
-              );
-              setCachedNotes(updated);
-              return updated;
-            });
-          }
+          await persist(newNote, true);
         } catch (e: any) {
           console.error('Failed to sync new note:', e);
           setSyncError(t.savedOfflineNotice);
@@ -267,125 +303,33 @@ export const NotesProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
       return newNote;
     },
-    [isAuthenticated, t.savedOfflineNotice]
+    [commit, persist, isAuthenticated, t.savedOfflineNotice]
   );
 
   // Edit Note
   const editNote = useCallback(
-    async (id: string, updates: Partial<Note> & { colorKey?: NoteColorKey }) => {
-      const now = Date.now();
-      let updatedNote: Note | undefined;
-
-      setNotes((prev) => {
-        const nextNotes = prev.map((n) => {
-          if (n.id !== id) return n;
-          updatedNote = {
-            ...n,
-            ...updates,
-            // The server prefers a non-zero numeric colour over the key.
-            background_color: updates.colorKey && updates.colorKey !== n.background_color_key ? 0 : n.background_color,
-            background_color_key: updates.colorKey || updates.background_color_key || n.background_color_key,
-            updated_at: now,
-            client_updated_at: now,
-          };
-          return updatedNote;
-        });
-
-        if (isAuthenticated) {
-          setCachedNotes(nextNotes);
-        } else {
-          setGuestNotes(nextNotes);
-        }
-        return nextNotes;
-      });
-
-      if (isAuthenticated && updatedNote) {
-        try {
-          await api.saveNote(updatedNote);
-        } catch (e) {
-          console.error('Failed to sync edited note:', e);
-        }
-      }
-    },
-    [isAuthenticated]
+    (id: string, updates: Partial<Note> & { colorKey?: NoteColorKey }) =>
+      update(
+        id,
+        (n) => ({
+          ...n,
+          ...updates,
+          // The server prefers a non-zero numeric colour over the key.
+          background_color: updates.colorKey && updates.colorKey !== n.background_color_key ? 0 : n.background_color,
+          background_color_key: updates.colorKey || updates.background_color_key || n.background_color_key,
+        }),
+        updates.title !== undefined || updates.content !== undefined
+      ),
+    [update]
   );
 
-  // Trash Note (soft delete)
-  const trashNote = useCallback(
-    async (id: string) => {
-      const now = Date.now();
-      let targetNote: Note | undefined;
-
-      setNotes((prev) => {
-        const nextNotes = prev.map((n) => {
-          if (n.id !== id) return n;
-          targetNote = { ...n, is_trashed: 1, updated_at: now };
-          return targetNote;
-        });
-
-        if (isAuthenticated) {
-          setCachedNotes(nextNotes);
-        } else {
-          setGuestNotes(nextNotes);
-        }
-        return nextNotes;
-      });
-
-      if (isAuthenticated && targetNote) {
-        try {
-          await api.saveNote(targetNote);
-        } catch (e) {
-          console.error('Failed to trash note:', e);
-        }
-      }
-    },
-    [isAuthenticated]
-  );
-
-  // Restore Note
-  const restoreNote = useCallback(
-    async (id: string) => {
-      const now = Date.now();
-      let targetNote: Note | undefined;
-
-      setNotes((prev) => {
-        const nextNotes = prev.map((n) => {
-          if (n.id !== id) return n;
-          targetNote = { ...n, is_trashed: 0, updated_at: now };
-          return targetNote;
-        });
-
-        if (isAuthenticated) {
-          setCachedNotes(nextNotes);
-        } else {
-          setGuestNotes(nextNotes);
-        }
-        return nextNotes;
-      });
-
-      if (isAuthenticated && targetNote) {
-        try {
-          await api.saveNote(targetNote);
-        } catch (e) {
-          console.error('Failed to restore note:', e);
-        }
-      }
-    },
-    [isAuthenticated]
-  );
+  const trashNote = useCallback((id: string) => update(id, (n) => ({ ...n, is_trashed: 1 }), false), [update]);
+  const restoreNote = useCallback((id: string) => update(id, (n) => ({ ...n, is_trashed: 0 }), false), [update]);
 
   // Delete Permanently
   const deletePermanent = useCallback(
     async (id: string) => {
-      setNotes((prev) => {
-        const nextNotes = prev.filter((n) => n.id !== id);
-        if (isAuthenticated) {
-          setCachedNotes(nextNotes);
-        } else {
-          setGuestNotes(nextNotes);
-        }
-        return nextNotes;
-      });
+      commit(notesRef.current.filter((n) => n.id !== id));
 
       setPinnedState((prev) => {
         if (!prev.has(id)) return prev;
@@ -403,72 +347,17 @@ export const NotesProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         }
       }
     },
-    [isAuthenticated]
+    [commit, isAuthenticated]
   );
 
-  // Toggle Favorite
   const toggleFavorite = useCallback(
-    async (id: string) => {
-      const now = Date.now();
-      let targetNote: Note | undefined;
-
-      setNotes((prev) => {
-        const nextNotes = prev.map((n) => {
-          if (n.id !== id) return n;
-          const nextFav = n.is_favorite ? 0 : 1;
-          targetNote = { ...n, is_favorite: nextFav, updated_at: now };
-          return targetNote;
-        });
-
-        if (isAuthenticated) {
-          setCachedNotes(nextNotes);
-        } else {
-          setGuestNotes(nextNotes);
-        }
-        return nextNotes;
-      });
-
-      if (isAuthenticated && targetNote) {
-        try {
-          await api.saveNote(targetNote);
-        } catch (e) {
-          console.error('Failed to toggle favorite:', e);
-        }
-      }
-    },
-    [isAuthenticated]
+    (id: string) => update(id, (n) => ({ ...n, is_favorite: n.is_favorite ? 0 : 1 }), false),
+    [update]
   );
-
-  // Change Color
   const changeColor = useCallback(
-    async (id: string, colorKey: NoteColorKey) => {
-      const now = Date.now();
-      let targetNote: Note | undefined;
-
-      setNotes((prev) => {
-        const nextNotes = prev.map((n) => {
-          if (n.id !== id) return n;
-          targetNote = { ...n, background_color: 0, background_color_key: colorKey, updated_at: now };
-          return targetNote;
-        });
-
-        if (isAuthenticated) {
-          setCachedNotes(nextNotes);
-        } else {
-          setGuestNotes(nextNotes);
-        }
-        return nextNotes;
-      });
-
-      if (isAuthenticated && targetNote) {
-        try {
-          await api.saveNote(targetNote);
-        } catch (e) {
-          console.error('Failed to change color:', e);
-        }
-      }
-    },
-    [isAuthenticated]
+    (id: string, colorKey: NoteColorKey) =>
+      update(id, (n) => ({ ...n, background_color: 0, background_color_key: colorKey }), false),
+    [update]
   );
 
   // Filter notes based on active filter and search query

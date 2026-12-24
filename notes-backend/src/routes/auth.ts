@@ -1,9 +1,10 @@
 import { Env, User } from '../types';
 import { errorResponse, getClientIp, jsonResponse } from '../utils';
 import { generateToken, hashPassword, verifyPassword } from '../auth';
-import { CACHE_TTL, cacheDel, cacheGet, cacheSet, meKey } from '../cache';
+import { CACHE_TTL, cacheDel, cacheGet, cacheSet, invalidateUserCache, meKey } from '../cache';
 import { checkRateLimit } from '../rate_limit';
 import { ensureVoiceTables, getVoiceSettings } from './voice';
+import { ensureTelemetryTables } from './telemetry';
 
 /* ------------------------------------------------------------------ */
 /* Rate-limit and password-auth gate helpers                          */
@@ -347,4 +348,59 @@ export async function meRoute(userId: number, env: Env): Promise<Response> {
     const body = { user: publicUser(row) };
     await cacheSet(env, meKey(userId), { body }, CACHE_TTL.me);
     return jsonResponse(body);
+}
+
+/* ------------------------------------------------------------------ */
+/* POST /auth/refresh                                                 */
+/* ------------------------------------------------------------------ */
+
+/** Issues a fresh token to a caller whose current one is still valid. */
+export async function refreshRoute(userId: number, env: Env): Promise<Response> {
+    return jsonResponse({ token: await generateToken(userId, env) });
+}
+
+/* ------------------------------------------------------------------ */
+/* DELETE /auth/account                                               */
+/* ------------------------------------------------------------------ */
+
+const R2_DELETE_BATCH = 1000;
+
+/**
+ * Permanently deletes the caller's account and everything stored for it.
+ *
+ * Files go first: if storage fails we answer 500 while the rows that point to
+ * the files still exist, so the user can simply try again. The `users` row goes
+ * in the same batch as the rest, which also makes every issued token invalid.
+ */
+export async function deleteAccountRoute(userId: number, env: Env): Promise<Response> {
+    // Both sets of tables are created lazily, so they may not exist yet.
+    await ensureVoiceTables(env);
+    await ensureTelemetryTables(env);
+
+    const files = await env.DB
+        .prepare('SELECT r2_key FROM images WHERE user_id = ? UNION SELECT r2_key FROM audios WHERE user_id = ?')
+        .bind(userId, userId)
+        .all<{ r2_key: string }>();
+    const keys = (files.results ?? []).map((f) => f.r2_key);
+    for (let i = 0; i < keys.length; i += R2_DELETE_BATCH) {
+        await env.IMAGES.delete(keys.slice(i, i + R2_DELETE_BATCH));
+    }
+
+    await env.DB.batch(
+        [
+            'DELETE FROM usage_sessions WHERE user_id = ?1 OR install_id IN (SELECT install_id FROM device_installs WHERE user_id = ?1)',
+            'DELETE FROM device_installs WHERE user_id = ?1',
+            'DELETE FROM voice_usage_logs WHERE user_id = ?1',
+            'DELETE FROM audios WHERE user_id = ?1',
+            'DELETE FROM images WHERE user_id = ?1',
+            'DELETE FROM note_sync_state WHERE user_id = ?1',
+            'DELETE FROM change_log WHERE user_id = ?1',
+            'DELETE FROM notes WHERE user_id = ?1',
+            'DELETE FROM users WHERE id = ?1',
+        ].map((sql) => env.DB.prepare(sql).bind(userId))
+    );
+
+    await cacheDel(env, meKey(userId));
+    await invalidateUserCache(env, userId);
+    return jsonResponse({ ok: true });
 }

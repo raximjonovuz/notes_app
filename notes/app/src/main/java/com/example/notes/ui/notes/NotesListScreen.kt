@@ -105,6 +105,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.focus.FocusRequester
@@ -233,9 +234,11 @@ fun NotesListScreen(
         }
     }
 
-    val activeEmail = remember {
+    val sessionExpired by com.example.notes.data.local.AuthStore.sessionExpired.collectAsStateWithLifecycle()
+    val activeEmail = remember(sessionExpired) {
         com.example.notes.data.local.AuthStore.getActive(context)?.email ?: ""
     }
+    val isGuest = activeEmail.isBlank()
     val avatarLetter = activeEmail.take(1).uppercase().ifEmpty { "O" }
     var showAccountDialog by remember { mutableStateOf(false) }
 
@@ -724,6 +727,26 @@ fun NotesListScreen(
                     .padding(innerPadding)
             ) {
                 Box(modifier = Modifier.fillMaxSize()) {
+                    if (sessionExpired) {
+                        Surface(
+                            onClick = onRequireSignIn,
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.errorContainer,
+                            contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                            shadowElevation = 4.dp,
+                            modifier = Modifier
+                                .align(Alignment.BottomStart)
+                                .zIndex(1f)
+                                .padding(start = 16.dp, end = 104.dp, bottom = 24.dp)
+                        ) {
+                            Text(
+                                text = s.sessionExpiredError,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
+                            )
+                        }
+                    }
                     if (isInitialLoading) {
                         NotesListSkeleton()
                     } else if (notes.isEmpty()) {
@@ -988,7 +1011,12 @@ fun NotesListScreen(
                         overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                     )
                     Text(
-                        text = s.cloudSyncActive,
+                        text = when {
+                            isGuest -> s.guestLocalOnly
+                            sessionExpired -> s.sessionExpiredError
+                            else -> s.cloudSyncActive
+                        },
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -997,7 +1025,17 @@ fun NotesListScreen(
                         color = MaterialTheme.colorScheme.outlineVariant
                     )
                     Spacer(Modifier.height(16.dp))
-                    androidx.compose.material3.OutlinedButton(
+                    if (isGuest || sessionExpired) {
+                        androidx.compose.material3.Button(
+                            onClick = {
+                                showAccountDialog = false
+                                onRequireSignIn()
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(20.dp)
+                        ) { Text(s.signIn) }
+                    }
+                    if (!isGuest) androidx.compose.material3.OutlinedButton(
                         onClick = {
                             showAccountDialog = false
                             onLogout()

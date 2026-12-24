@@ -5,6 +5,7 @@ import androidx.room.Delete
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Transaction
 import androidx.room.Update
 import kotlinx.coroutines.flow.Flow
 
@@ -94,6 +95,44 @@ interface NoteDao {
     suspend fun updateNote(note: NoteEntity)
 
     /**
+     * Writes a user edit and marks the row dirty in one transaction. The
+     * sync columns always come from the row as it is now, so a push or pull
+     * that finished after the caller read the note is not undone.
+     *
+     * When [expectedContent] is given and the stored text is different
+     * (another device's edit was pulled meanwhile), nothing is written and
+     * null is returned. Null is also returned when the row is gone.
+     */
+    @Transaction
+    suspend fun saveUserEdit(note: NoteEntity, expectedContent: String? = null): NoteEntity? {
+        val current = getNoteById(note.id) ?: return null
+        if (expectedContent != null && current.content != expectedContent) return null
+        val row = note.copy(
+            serverId = current.serverId,
+            userId = current.userId,
+            dirtyRevision = current.dirtyRevision + 1,
+            lastSyncedRevision = current.lastSyncedRevision,
+            serverChangeId = current.serverChangeId,
+            serverUpdatedAt = current.serverUpdatedAt,
+            baseTitle = current.baseTitle,
+            baseContent = current.baseContent,
+            isConflict = current.isConflict,
+            conflictOriginalId = current.conflictOriginalId
+        )
+        updateNote(row)
+        return row
+    }
+
+    /** Writes a merge result only if the user has not edited the row since it was read. */
+    @Transaction
+    suspend fun updateIfUnedited(note: NoteEntity, expectedDirtyRevision: Int): Boolean {
+        val current = getNoteById(note.id) ?: return false
+        if (current.dirtyRevision != expectedDirtyRevision) return false
+        updateNote(note)
+        return true
+    }
+
+    /**
      * V5.3 — hard-local delete is no longer used for the "delete" button.
      * It now sets a tombstone via [softDeleteNote] which keeps the row
      * around until the next push confirms the server.
@@ -135,8 +174,10 @@ interface NoteDao {
      * B1 — separate query for the "tombstone already acknowledged by
      * the server" cleanup. A row is in this set when it is locally
      * soft-deleted (`deletedAt != null`) AND the server has issued a
-     * `change_log` entry for it (`serverChangeId > 0`). Once both
-     * hold, the row can be purged without risk of resurrection.
+     * `change_log` entry for it (`serverChangeId > 0`) AND nothing is
+     * waiting to be pushed. `serverChangeId` alone is not enough: any
+     * earlier push sets it, so a delete made offline would be dropped
+     * here before the server ever heard about it.
      *
      * Replaces the old `purgeAcknowledgedDeletes` path that piggy-backed
      * on `getDirtyNotes` and (because of the B1 bug) returned zero rows
@@ -144,7 +185,8 @@ interface NoteDao {
      */
     @Query(
         "SELECT * FROM notes WHERE userId = :userId " +
-        "AND deletedAt IS NOT NULL AND serverChangeId > 0"
+        "AND deletedAt IS NOT NULL AND serverChangeId > 0 " +
+        "AND dirtyRevision <= lastSyncedRevision"
     )
     suspend fun getTombstonesAcknowledged(userId: Int): List<NoteEntity>
 
@@ -157,6 +199,10 @@ interface NoteDao {
     @Query("DELETE FROM notes WHERE id = :id")
     suspend fun purgeNoteById(id: Long)
 
+    /** Account deleted: nothing of it stays on the phone. */
+    @Query("DELETE FROM notes WHERE userId = :userId")
+    suspend fun deleteAllForUser(userId: Int)
+
     @Query("UPDATE notes SET userId = :userId WHERE userId = 0")
     suspend fun migrateAnonymousNotesToUser(userId: Int): Int
 
@@ -165,6 +211,10 @@ interface NoteDao {
      * the WHERE dirtyRevision > lastSyncedRevision filter will not pick
      * the row up again until the user mutates it (which bumps
      * dirtyRevision back above lastSyncedRevision).
+     *
+     * `dirtyRevision` itself is never written here: an edit saved while
+     * the push was in flight has already raised it, and lowering it would
+     * mark that edit as synced and let the next pull roll it back.
      *
      * `syncedRev` must be the dirtyRevision value that was on the row
      * when the push started — captured by the caller.
@@ -178,7 +228,7 @@ interface NoteDao {
      * edit that never actually reached the server.
      */
     @Query(
-        "UPDATE notes SET lastSyncedRevision = :syncedRev, dirtyRevision = :syncedRev, " +
+        "UPDATE notes SET lastSyncedRevision = :syncedRev, " +
         "serverChangeId = :serverChangeId, serverUpdatedAt = :serverUpdatedAt, " +
         "baseTitle = :baseTitle, baseContent = :baseContent WHERE id = :localId"
     )

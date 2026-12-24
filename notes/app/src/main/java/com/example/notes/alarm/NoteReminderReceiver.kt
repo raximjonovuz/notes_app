@@ -19,13 +19,15 @@ class NoteReminderReceiver : BroadcastReceiver() {
         val pendingResult = goAsync()
         CoroutineScope(Dispatchers.IO).launch {
             try {
+                if (isSnooze) ReminderLog.clearSnooze(context, noteId)
                 val dao = NoteDatabase.getDatabase(context).noteDao()
                 val note = dao.getNoteById(noteId) ?: return@launch
                 if (!note.isLive || note.isTrashed) return@launch
 
-                NoteNotificationHelper.showNoteReminder(context, note)
+                val shown = NoteNotificationHelper.showNoteReminder(context, note)
 
                 if (!isSnooze) {
+                    if (shown) note.reminderAt?.let { ReminderLog.markShown(context, noteId, it) }
                     val currentTrigger = note.reminderAt ?: System.currentTimeMillis()
                     val nextTrigger = NoteAlarmScheduler.computeNextTrigger(
                         currentTriggerMillis = currentTrigger,

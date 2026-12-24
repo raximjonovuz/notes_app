@@ -6,6 +6,7 @@ import android.net.NetworkCapabilities
 import com.example.notes.data.local.AuthStore
 import com.example.notes.data.local.NoteDao
 import com.example.notes.data.local.NoteEntity
+import com.example.notes.data.local.replaceMediaUris
 import com.example.notes.data.local.SyncStore
 import com.example.notes.util.Logger
 import kotlinx.coroutines.CoroutineDispatcher
@@ -88,6 +89,9 @@ class NotesSyncRepository(
      */
     private val syncMutex = Mutex()
 
+    /** First note that failed to upload in the current push pass. Guarded by [syncMutex]. */
+    private var lastPushError: Throwable? = null
+
     /**
      * B2 — typed sync result so the caller (list VM, background worker)
      * can tell apart a network blip (worth retrying), a 401 (the
@@ -108,8 +112,8 @@ class NotesSyncRepository(
 
         /**
          * 401 Unauthorized — the active session is no longer valid.
-         * Side-effect: the local active session has been cleared so
-         * the next [AuthStore.getActive] returns null.
+         * Side-effect: the session is marked expired ([AuthStore.sessionExpired])
+         * and the UI asks the user to sign in again. Local notes stay visible.
          */
         object Unauthorized : SyncOutcome()
 
@@ -182,18 +186,30 @@ class NotesSyncRepository(
         if (uploadedUrls.isEmpty()) return note
         // The upload takes a while and the user may have kept typing, so
         // change only the audio addresses in the row as it is now.
-        val latest = noteDao.getNoteById(note.id) ?: return note
-        val blocks = com.example.notes.ui.edit.parseBlocksFromContent(latest.content).map { block ->
-            val url = (block as? com.example.notes.ui.edit.ContentBlock.AudioBlock)?.let { uploadedUrls[it.uri] }
-            if (url != null) (block as com.example.notes.ui.edit.ContentBlock.AudioBlock).copy(uri = url) else block
+        return noteDao.replaceMediaUris(note.id, uploadedUrls) ?: noteDao.getNoteById(note.id) ?: note
+    }
+
+    /**
+     * Same as [resolveLocalAudioBlocks] for pictures: a photo whose first
+     * upload failed (added offline, app killed) is retried with every sync
+     * instead of staying on this phone only.
+     */
+    private suspend fun resolveLocalImageBlocks(note: NoteEntity): NoteEntity {
+        if (!hasLocalImageUri(note.content)) return note
+        val uploadedUrls = HashMap<String, String>()
+        for (block in com.example.notes.ui.edit.parseBlocksFromContent(note.content)) {
+            if (block is com.example.notes.ui.edit.ContentBlock.ImageBlock &&
+                com.example.notes.util.LocalImageUri.isLocalImageUri(block.uri, context)
+            ) {
+                val path = android.net.Uri.parse(block.uri).path ?: continue
+                if (!java.io.File(path).exists()) continue
+                ApiClient.uploadImage(android.net.Uri.parse(block.uri), context)
+                    .getOrNull()?.let { uploadedUrls[block.uri] = it.url }
+            }
         }
-        // Bump the revision so the new address is pushed to the server.
-        val updated = latest.copy(
-            content = com.example.notes.ui.edit.serializeBlocksToContent(blocks),
-            dirtyRevision = latest.dirtyRevision + 1
-        )
-        noteDao.updateNote(updated)
-        return updated
+        if (uploadedUrls.isEmpty()) return note
+        com.example.notes.util.ImageRetryStore.reset(context, note.id)
+        return noteDao.replaceMediaUris(note.id, uploadedUrls) ?: noteDao.getNoteById(note.id) ?: note
     }
 
     internal val localFileUriPrefix: String by lazy {
@@ -256,6 +272,7 @@ class NotesSyncRepository(
             return@withContext SyncOutcome.Skipped
         }
         return@withContext syncMutex.withLock {
+            renewSessionIfOld()
             val pullResult = runPull(userId)
             if (pullResult is SyncOutcome.Unauthorized || pullResult is SyncOutcome.Failed) {
                 // Don't try to push if the server already rejected us as
@@ -273,6 +290,17 @@ class NotesSyncRepository(
             else if (pushResult is SyncOutcome.Failed) pushResult
             else SyncOutcome.Success
         }
+    }
+
+    /**
+     * Swaps the bearer token for a fresh one about once a day, so someone who
+     * uses the app is never signed out. Failure is harmless: the current
+     * token keeps working and the next sync tries again.
+     */
+    private suspend fun renewSessionIfOld() {
+        val session = AuthStore.getActive(context) ?: return
+        if (session.expired || !AuthStore.isTokenOlderThan(session.token, TOKEN_RENEW_AFTER_MS)) return
+        ApiClient.refreshToken().onSuccess { AuthStore.replaceToken(context, session.token, it) }
     }
 
     /**
@@ -307,12 +335,18 @@ class NotesSyncRepository(
         var pagesProcessed = 0
         var notesIngested = 0
         var hasReset410 = false
+        // A first (or repeated) full sync is read by position: the change log
+        // the `since` cursor relies on is trimmed after 90 days, so paging an
+        // old account through it would skip notes. The cursor is stored only
+        // once every page has arrived.
+        var fullSyncOffset = 0
+        var fullSyncCursor = 0L
 
         while (true) {
             // Server's `since` parameter expects Long?. The DAO helper
             // returns Long? (null = never synced); the API takes the
             // same shape via the listNotes(since: Long?) overload.
-            val listResult = ApiClient.listNotes(cursor)
+            val listResult = ApiClient.listNotes(cursor, fullSyncOffset)
             val response = if (listResult.isFailure) {
                 val err = listResult.exceptionOrNull()!!
                 val msg = err.message.orEmpty()
@@ -325,6 +359,8 @@ class NotesSyncRepository(
                     hasReset410 = true
                     SyncStore.setLastCursor(context, userId, 0L)
                     cursor = null
+                    fullSyncOffset = 0
+                    fullSyncCursor = 0L
                     continue
                 }
                 return classifyHttpError(err, "pullRemoteChanges")
@@ -337,7 +373,12 @@ class NotesSyncRepository(
                     mergeServerNote(note, userId)
                 }
                 notesIngested += response.notes.size
-                if (response.sync_cursor > 0) {
+                if (cursor == null) {
+                    fullSyncCursor = maxOf(fullSyncCursor, response.sync_cursor)
+                    if (!response.has_more && fullSyncCursor > 0) {
+                        SyncStore.setLastCursor(context, userId, fullSyncCursor)
+                    }
+                } else if (response.sync_cursor > 0) {
                     // Persist after every page so an interruption
                     // resumes from the next page, not page 0. The
                     // store's getOrSet semantics make this safe under
@@ -364,19 +405,28 @@ class NotesSyncRepository(
                         "from the saved cursor on the next sync")
                 break
             }
+            if (cursor == null) {
+                if (response.notes.isEmpty()) break
+                // A note edited meanwhile moves to the end and shifts the
+                // rest up, so overlap the pages; repeats are skipped.
+                val overlap = minOf(FULL_SYNC_OVERLAP, response.notes.size - 1)
+                fullSyncOffset += response.notes.size - overlap
+                continue
+            }
             // The next page's cursor is the server's response value
             // (not just the previous cursor + page size) because the
             // server's change_log.id is monotonic, not derivable from
             // an offset.
-            cursor = response.sync_cursor.takeIf { it > 0 } ?: cursor
-            if (cursor == null) {
-                // Defensive: server said has_more but didn't return a
-                // cursor. Log and stop to avoid an infinite loop.
+            val next = response.sync_cursor
+            if (next <= cursor) {
+                // Defensive: server said has_more but the cursor did not
+                // move. Log and stop to avoid an infinite loop.
                 Logger.w(tag,
                     "pullRemoteChanges: server signalled has_more=true " +
-                        "without a sync_cursor; stopping to avoid loop")
+                        "without a newer sync_cursor; stopping to avoid loop")
                 break
             }
+            cursor = next
         }
 
         Logger.d(tag,
@@ -393,8 +443,9 @@ class NotesSyncRepository(
      */
     private suspend fun runPush(userId: Int): SyncOutcome {
         return try {
+            lastPushError = null
             pushLocalChangesInternal(userId)
-            SyncOutcome.Success
+            lastPushError?.let { classifyHttpError(it, "pushLocalChanges") } ?: SyncOutcome.Success
         } catch (t: Throwable) {
             classifyHttpError(t, "pushLocalChanges")
         }
@@ -403,14 +454,15 @@ class NotesSyncRepository(
     /**
      * B2 — turns a thrown [Throwable] from an HTTP call into the typed
      * [SyncOutcome]. Recognises `HTTP 401` in the IOException message
-     * (the format [ApiClient.execute] uses) and clears the active
-     * session so the UI can re-prompt for login.
+     * (the format [ApiClient.execute] uses) and marks the session as
+     * expired. The user stays "signed in" locally: notes are filtered by
+     * user id, so dropping the session would make them all disappear.
      */
     private fun classifyHttpError(t: Throwable, op: String): SyncOutcome {
         val msg = t.message.orEmpty()
         if (msg.contains("HTTP 401")) {
-            Logger.w(tag, "$op: 401 Unauthorized — clearing active session")
-            AuthStore.clearActive(context)
+            Logger.w(tag, "$op: 401 Unauthorized — session expired")
+            AuthStore.markExpired(context)
             return SyncOutcome.Unauthorized
         }
         Logger.w(tag, "$op: $msg", t)
@@ -450,22 +502,49 @@ class NotesSyncRepository(
      *    tombstone in a pull response is a definitive delete.
      */
     private suspend fun mergeServerNote(note: NoteSyncDto, userId: Int) {
+        // The user may be typing while we merge. Every write below is refused
+        // when the row changed since it was read; then we simply merge again.
+        repeat(MERGE_ATTEMPTS) {
+            if (mergeServerNoteOnce(note, userId)) return
+        }
+        throw java.io.IOException("note ${note.id} kept changing during merge")
+    }
+
+    private suspend fun mergeServerNoteOnce(note: NoteSyncDto, userId: Int): Boolean {
         val local = noteDao.getNoteByServerId(note.id)
+        // The change log also returns what this phone itself uploaded. Taking
+        // that "new" version would undo everything done since (trash, star,
+        // colour, text).
+        if (local != null && note.change_id > 0 && note.change_id <= local.serverChangeId) return true
         if (note.deleted_at != null) {
+            if (local != null && hasUnsentText(local)) {
+                // Deleted elsewhere while this phone has text nobody else has
+                // seen: keep it as a new note.
+                return noteDao.updateIfUnedited(
+                    local.copy(
+                        serverId = java.util.UUID.randomUUID().toString(),
+                        serverChangeId = 0,
+                        serverUpdatedAt = 0,
+                        baseTitle = null,
+                        baseContent = null
+                    ),
+                    local.dirtyRevision
+                )
+            }
             // B1 — server-side tombstone. Purge any local copy right
             // away; the next push won't have anything to send.
             if (local != null) {
                 noteDao.purgeNoteById(local.id)
                 Logger.d(tag, "mergeServerNote: purged local tombstone serverId=${note.id} localId=${local.id}")
             }
-            return
+            return true
         }
 
         if (local != null) {
             // Case 1: clean local copy, take server's truth.
             if (local.dirtyRevision <= local.lastSyncedRevision) {
                 val mergedContent = preserveLocalImagesForMarkers(local.content, note.content)
-                noteDao.updateNote(
+                val written = noteDao.updateIfUnedited(
                     local.copy(
                         title = note.title,
                         content = mergedContent,
@@ -476,15 +555,14 @@ class NotesSyncRepository(
                         serverChangeId = note.change_id,
                         baseTitle = note.title,
                         baseContent = note.content
-                    )
+                    ),
+                    local.dirtyRevision
                 )
-                Logger.d(tag, "mergeServerNote: clean update serverId=${note.id}")
-                return
+                Logger.d(tag, "mergeServerNote: clean update serverId=${note.id} written=$written")
+                return written
             }
             // Case 2: local dirty. 3-way merge.
-            val merged = tryThreeWayMerge(local, note)
-            noteDao.updateNote(merged)
-            return
+            return mergeDirtyNote(local, note)
         }
 
         // Case 4: brand-new row. (B3 — case 3 backfill removed; new
@@ -501,7 +579,23 @@ class NotesSyncRepository(
             )
         )
         Logger.d(tag, "mergeServerNote: inserted new serverId=${note.id}")
+        return true
     }
+
+    /** The note on this phone has words that never reached the server. */
+    private fun hasUnsentText(local: NoteEntity): Boolean {
+        if (local.deletedAt != null || local.isTrashed) return false
+        if (local.dirtyRevision <= local.lastSyncedRevision) return false
+        if (local.baseContent == null) return true
+        return local.title != local.baseTitle ||
+            (local.content != local.baseContent && wireContentOf(local) != local.baseContent)
+    }
+
+    private fun wireContentOf(note: NoteEntity): String =
+        com.example.notes.util.LocalAudioUri.sanitizeForWire(
+            com.example.notes.util.LocalImageUri.sanitizeForWire(note.content, context),
+            context
+        )
 
     /**
      * F-05 — when [serverContent] contains a `pending-image:<basename>`
@@ -581,7 +675,45 @@ class NotesSyncRepository(
      *   - Otherwise: keep both. Mark `is_conflict = true`. The
      *     `conflict_original_id` field is the server note's id.
      */
-    private suspend fun tryThreeWayMerge(local: NoteEntity, server: NoteSyncDto): NoteEntity {
+    private suspend fun mergeDirtyNote(local: NoteEntity, server: NoteSyncDto): Boolean {
+        val merged = mergeInPlace(local, server)
+        if (merged != null) return noteDao.updateIfUnedited(merged, local.dirtyRevision)
+
+        // B5 — hard conflict. Two outcomes must coexist:
+        //   1. The user's diverged version is preserved with
+        //      `isConflict = true` and a NEW locally-generated `serverId`
+        //      (so it doesn't violate the UNIQUE index, and a later push of
+        //      it goes as a brand-new note).
+        //   2. The canonical "what the server has" copy is inserted with
+        //      the original serverId.
+        // Order matters: the local row must release the serverId first.
+        val moved = noteDao.updateIfUnedited(
+            local.copy(
+                serverId = java.util.UUID.randomUUID().toString(),
+                // A new note as far as the server is concerned.
+                serverChangeId = 0,
+                serverUpdatedAt = 0,
+                baseTitle = null,
+                baseContent = null,
+                isConflict = true,
+                conflictOriginalId = server.id
+            ),
+            local.dirtyRevision
+        )
+        if (!moved) return false
+        noteDao.insertNote(
+            server.toEntity(currentUserId()).copy(
+                dirtyRevision = 1,
+                lastSyncedRevision = 1,
+                baseTitle = server.title,
+                baseContent = server.content
+            )
+        )
+        return true
+    }
+
+    /** Merged row, or null when both sides changed the same text differently. */
+    private fun mergeInPlace(local: NoteEntity, server: NoteSyncDto): NoteEntity? {
         val baseTitle = local.baseTitle
         val baseContent = local.baseContent
 
@@ -634,23 +766,18 @@ class NotesSyncRepository(
         val baseEqualServer = baseTitle == server.title && baseContent == server.content
         when {
             baseEqualLocal -> {
-                // Local hadn't diverged from base; the server is the
-                // new truth.
+                // Our text hadn't diverged from base, so take the server's.
+                // The row is dirty because of a flag (trash, star, colour,
+                // delete): keep ours and stay dirty so it gets pushed.
                 return local.copy(
                     title = server.title,
                     content = preserveLocalImagesForMarkers(local.content, server.content),
-                    isFavorite = server.is_favorite != 0,
-                    isTrashed = server.is_trashed != 0,
-                    backgroundColor = server.background_color,
                     serverChangeId = server.change_id,
                     serverUpdatedAt = server.client_updated_at,
                     baseTitle = server.title,
                     baseContent = server.content,
                     isConflict = false,
-                    conflictOriginalId = null,
-                    // Bump lastSyncedRevision so the dirty check no
-                    // longer fires for this content.
-                    lastSyncedRevision = local.dirtyRevision
+                    conflictOriginalId = null
                 )
             }
             baseEqualServer -> {
@@ -678,8 +805,9 @@ class NotesSyncRepository(
                         content = mergedContent,
                         serverChangeId = server.change_id,
                         serverUpdatedAt = server.client_updated_at,
-                        baseTitle = baseTitle,
-                        baseContent = baseContent,
+                        // The server's version is what we merged on top of.
+                        baseTitle = server.title,
+                        baseContent = server.content,
                         isConflict = false,
                         conflictOriginalId = null,
                         // dirtyRevision stays > lastSyncedRevision so
@@ -687,67 +815,7 @@ class NotesSyncRepository(
                         lastSyncedRevision = local.lastSyncedRevision
                     )
                 } else {
-                    // B5 — hard conflict. Two outcomes must coexist:
-                    //   1. The user's diverged version is preserved
-                    //      with `isConflict = true` and a NEW
-                    //      locally-generated `serverId` (so it
-                    //      doesn't violate the UNIQUE index, and so a
-                    //      later push of it goes as a brand-new note
-                    //      rather than stomping the canonical row).
-                    //   2. The canonical "what the server has" copy
-                    //      is inserted with the original serverId.
-                    //
-                    // The order matters: we first update the existing
-                    // local row so it stops owning the canonical
-                    // `serverId` slot, then insert the canonical copy
-                    // with that slot. Reversing the two would 500 on
-                    // the unique-serverId index.
-                    val newLocalServerId = java.util.UUID.randomUUID().toString()
-                    noteDao.updateNote(
-                        local.copy(
-                            serverId = newLocalServerId,
-                            isConflict = true,
-                            conflictOriginalId = server.id
-                        )
-                    )
-                    noteDao.insertNote(
-                        NoteEntity(
-                            title = server.title,
-                            content = server.content,
-                            isFavorite = server.is_favorite != 0,
-                            isTrashed = server.is_trashed != 0,
-                            backgroundColor = server.background_color,
-                            // Canonical row keeps the original serverId
-                            // — this is the row a future push would
-                            // UPDATE on the server.
-                            serverId = server.id,
-                            userId = currentUserId(),
-                            serverChangeId = server.change_id,
-                            serverUpdatedAt = server.client_updated_at,
-                            baseTitle = server.title,
-                            baseContent = server.content,
-                            dirtyRevision = 1,
-                            lastSyncedRevision = 1,
-                            isConflict = false,
-                            conflictOriginalId = null
-                        )
-                    )
-                    // Idempotency: returning the canonical row (the
-                    // "real" one) so the caller can update its UI
-                    // pointer. The conflict copy is already persisted
-                    // above; we don't need to return it.
-                    NoteEntity(
-                        title = server.title,
-                        content = server.content,
-                        serverId = server.id,
-                        userId = currentUserId(),
-                        serverChangeId = server.change_id,
-                        serverUpdatedAt = server.client_updated_at,
-                        baseTitle = server.title,
-                        baseContent = server.content,
-                        dirtyRevision = 1,
-                        lastSyncedRevision = 1
-                    )
+                    null
                 }
             }
         }
@@ -943,6 +1011,16 @@ class NotesSyncRepository(
             return 0
         }
 
+        // Pictures the editor could not upload (offline, app killed). While a
+        // note still has retries left the editor's own upload is in flight.
+        noteDao.getAllNotesSnapshot(userId)
+            .filter {
+                hasLocalImageUri(it.content) &&
+                    (it.dirtyRevision <= it.lastSyncedRevision ||
+                        com.example.notes.util.ImageRetryStore.noteGaveUpImage(context, it.id))
+            }
+            .forEach { resolveLocalImageBlocks(it) }
+
         val dirty = noteDao.getDirtyNotes(userId)
         if (dirty.isEmpty()) {
             SyncStore.consumePendingFlush(context, userId)
@@ -1043,29 +1121,27 @@ class NotesSyncRepository(
         }
 
         var pushed = 0
+        var failure: Throwable? = null
         for (rawNote in ready) {
-            val note = resolveLocalAudioBlocks(rawNote)
-            // B3 — the local UUID is authoritative. The server's UPSERT
-            // is a no-op when it sees the same id.
-            //
+            var note = resolveLocalAudioBlocks(rawNote)
             // F-05 — the wire copy of the content is sanitized: any
             // image/audio block that still points at a LOCAL file
             // is replaced by a synthetic marker so filesystem paths never leak.
-            val wireContent = com.example.notes.util.LocalAudioUri.sanitizeForWire(
-                com.example.notes.util.LocalImageUri.sanitizeForWire(note.content, context),
-                context
-            )
-            val dto = NoteSyncDto(
-                id = note.serverId ?: java.util.UUID.randomUUID().toString(),
-                title = note.title,
-                content = wireContent,
-                is_favorite = if (note.isFavorite) 1 else 0,
-                is_trashed = if (note.isTrashed) 1 else 0,
-                background_color = note.backgroundColor,
-                client_updated_at = note.updatedAt,
-                created_at = note.createdAt
-            )
-            val result = ApiClient.upsertNote(dto)
+            var wireContent = wireContentOf(note)
+            var result = ApiClient.upsertNote(note.toDto(wireContent))
+            val conflict = result.exceptionOrNull() as? NoteConflictException
+            if (conflict != null) {
+                // Another device changed this note after we last saw it.
+                // Merge that version in, then send the merged one.
+                mergeServerNote(conflict.serverNote, userId)
+                val merged = noteDao.getNoteById(note.id)
+                if (merged == null || merged.deletedAt != null ||
+                    merged.dirtyRevision <= merged.lastSyncedRevision
+                ) continue
+                note = merged
+                wireContent = wireContentOf(note)
+                result = ApiClient.upsertNote(note.toDto(wireContent))
+            }
             result.fold(
                 onSuccess = { response ->
                     // B4 — baseTitle / baseContent come from the
@@ -1112,6 +1188,7 @@ class NotesSyncRepository(
                 },
                 onFailure = { e ->
                     Logger.w(tag, "pushLocalChanges: upsertNote failed for ${note.id}", e)
+                    failure = failure ?: e
                 }
             )
         }
@@ -1145,6 +1222,7 @@ class NotesSyncRepository(
                 null -> {
                     // B1 — network / 5xx. Keep the row dirty; the
                     // next push will retry.
+                    failure = failure ?: result.exceptionOrNull()
                     Logger.w(
                         tag,
                         "pushLocalChanges: server delete failed for localId=${note.id} serverId=$serverId"
@@ -1153,9 +1231,25 @@ class NotesSyncRepository(
             }
         }
 
-        SyncStore.consumePendingFlush(context, userId)
+        // Something is still waiting: keep the flag so the next start retries.
+        if (failure == null) SyncStore.consumePendingFlush(context, userId)
+        lastPushError = failure
         return pushed
     }
+
+    private fun NoteEntity.toDto(wireContent: String) = NoteSyncDto(
+        // B3 — the local UUID is authoritative. The server's UPSERT
+        // is a no-op when it sees the same id.
+        id = serverId ?: java.util.UUID.randomUUID().toString(),
+        title = title,
+        content = wireContent,
+        is_favorite = if (isFavorite) 1 else 0,
+        is_trashed = if (isTrashed) 1 else 0,
+        background_color = backgroundColor,
+        client_updated_at = updatedAt,
+        created_at = createdAt,
+        base_change_id = serverChangeId
+    )
 
     /**
      * V5.3 — BUG 8. Called once on cold start. If a previous process
@@ -1220,6 +1314,7 @@ class NotesSyncRepository(
 
     companion object {
         private const val PUSH_DEBOUNCE_MS = 5_000L
+        private const val TOKEN_RENEW_AFTER_MS = 24 * 60 * 60 * 1000L
 
     /**
      * F-03 — the pull loop's safety cap. The server itself is
@@ -1231,5 +1326,10 @@ class NotesSyncRepository(
      * `sync_cursor` lets the next pull pick up from where we stopped.
      */
     private const val PULL_MAX_PAGES = 100
+
+    private const val MERGE_ATTEMPTS = 5
+
+    /** Rows re-read at every full-sync page boundary. */
+    private const val FULL_SYNC_OVERLAP = 5
     }
 }

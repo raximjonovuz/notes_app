@@ -156,7 +156,6 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge(statusBarStyle = barStyle, navigationBarStyle = barStyle)
 
         checkForAppUpdate()
-        requestNotificationPermission()
 
         val application = applicationContext as NotesApplication
 
@@ -227,13 +226,6 @@ class MainActivity : ComponentActivity() {
         try {
             appUpdateManager?.unregisterListener(installListener)
         } catch (_: Exception) {
-        }
-    }
-    private fun requestNotificationPermission() {
-        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
-            if (checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
-                requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 1002)
-            }
         }
     }
 }
@@ -564,22 +556,21 @@ private fun AppNavHost(
                 onTimeout = {
                     val hasActiveSession =
                         com.example.notes.data.local.AuthStore.getActive(application) != null
+                    val notifNoteId = (navController.context as? android.app.Activity)
+                        ?.intent
+                        ?.getLongExtra(com.example.notes.alarm.NoteAlarmScheduler.EXTRA_NOTE_ID, -1L)
+                        ?: -1L
+                    // A guest who taps a reminder goes to the note, not to Login.
                     val destination =
-                        if (hasActiveSession) Routes.NOTES_LIST else Routes.LOGIN
+                        if (hasActiveSession || notifNoteId > 0L) Routes.NOTES_LIST else Routes.LOGIN
                     navController.navigate(destination) {
                         popUpTo(Routes.SPLASH) { inclusive = true }
                     }
-                    if (hasActiveSession) {
-                        val notifNoteId = (navController.context as? android.app.Activity)
+                    if (notifNoteId > 0L) {
+                        (navController.context as? android.app.Activity)
                             ?.intent
-                            ?.getLongExtra(com.example.notes.alarm.NoteAlarmScheduler.EXTRA_NOTE_ID, -1L)
-                            ?: -1L
-                        if (notifNoteId > 0L) {
-                            (navController.context as? android.app.Activity)
-                                ?.intent
-                                ?.removeExtra(com.example.notes.alarm.NoteAlarmScheduler.EXTRA_NOTE_ID)
-                            navController.navigate(Routes.noteEdit(notifNoteId))
-                        }
+                            ?.removeExtra(com.example.notes.alarm.NoteAlarmScheduler.EXTRA_NOTE_ID)
+                        navController.navigate(Routes.noteEdit(notifNoteId))
                     }
                 }
             )

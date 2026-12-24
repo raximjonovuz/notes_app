@@ -4,6 +4,7 @@ import android.content.Context
 import com.example.notes.data.local.AuthStore
 import com.example.notes.data.local.NoteDao
 import com.example.notes.data.local.NoteEntity
+import com.example.notes.data.local.replaceMediaUris
 import com.example.notes.util.Logger
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -133,12 +134,25 @@ class NoteRepository(
      * so the list ordering stays stable while the user is reorganising.
      */
     private suspend fun bumpDirty(note: NoteEntity, now: Long = System.currentTimeMillis()): NoteEntity {
-        val bumped = note.copy(
-            dirtyRevision = note.dirtyRevision + 1,
-            updatedAt = now
+        val edited = note.copy(updatedAt = now)
+        return noteDao.saveUserEdit(edited) ?: reinsert(edited)
+    }
+
+    /**
+     * The row disappeared while the user was still editing it (deleted on
+     * another device). Keep the text as a new note instead of losing it.
+     */
+    private suspend fun reinsert(note: NoteEntity): NoteEntity {
+        val fresh = note.copy(
+            serverId = null,
+            serverChangeId = 0,
+            serverUpdatedAt = 0,
+            baseTitle = null,
+            baseContent = null,
+            deletedAt = null
         )
-        noteDao.updateNote(bumped)
-        return bumped
+        insertNote(fresh)
+        return noteDao.getNoteById(note.id) ?: fresh
     }
 
     /**
@@ -149,12 +163,26 @@ class NoteRepository(
      * shuffle them.
      */
     private suspend fun bumpDirtyMeta(note: NoteEntity): NoteEntity {
-        val bumped = note.copy(dirtyRevision = note.dirtyRevision + 1)
-        noteDao.updateNote(bumped)
-        return bumped
+        return noteDao.saveUserEdit(note) ?: note
     }
 
     suspend fun updateNote(note: NoteEntity) = bumpDirty(note)
+
+    /**
+     * Editor save. Returns null, writing nothing, when the stored text is no
+     * longer [expectedContent]; the caller re-reads the row and decides.
+     */
+    suspend fun updateNoteIfContent(note: NoteEntity, expectedContent: String): NoteEntity? {
+        if (noteDao.getNoteById(note.id) == null) return reinsert(note)
+        return noteDao.saveUserEdit(note.copy(updatedAt = System.currentTimeMillis()), expectedContent)
+    }
+
+    /**
+     * An upload finished: swap the local file address for the server one in
+     * the note as it is stored now, leaving everything else alone.
+     */
+    suspend fun replaceMediaUri(noteId: Long, localUri: String, remoteUrl: String): Boolean =
+        noteDao.replaceMediaUris(noteId, mapOf(localUri to remoteUrl)) != null
 
     suspend fun deleteNote(note: NoteEntity) {
         // V5.3 — soft-delete (BUG 2 fix). The row stays around until
@@ -169,11 +197,11 @@ class NoteRepository(
     suspend fun purgeHardDelete(id: Long) = noteDao.purgeNoteById(id)
 
     suspend fun toggleFavorite(note: NoteEntity) = bumpDirtyMeta(
-        note.copy(isFavorite = !note.isFavorite)
+        (noteDao.getNoteById(note.id) ?: note).copy(isFavorite = !note.isFavorite)
     )
 
     suspend fun togglePin(note: NoteEntity) = bumpDirtyMeta(
-        note.copy(isPinned = !note.isPinned)
+        (noteDao.getNoteById(note.id) ?: note).copy(isPinned = !note.isPinned)
     )
 
     /**

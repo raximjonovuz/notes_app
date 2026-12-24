@@ -19,12 +19,20 @@ import com.example.notes.util.Logger
 import java.util.Calendar
 import java.util.concurrent.TimeUnit
 
-/**
- * Configuration for the daily reminder notification.
- * To disable tester reminders when releasing to production, simply set [isReminderEnabled] to false.
- */
+/** The daily 20:00 notification. Off until the user turns it on in Settings. */
 object ReminderConfig {
-    var isReminderEnabled: Boolean = true
+    private const val PREFS = "daily_reminder_prefs"
+    private const val KEY_ENABLED = "enabled"
+
+    fun isEnabled(context: Context): Boolean =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY_ENABLED, false)
+
+    fun setEnabled(context: Context, enabled: Boolean) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putBoolean(KEY_ENABLED, enabled).apply()
+        // Sets the next alarm, or cancels the one that is waiting.
+        DailyReminderWorker.schedule(context)
+    }
 }
 
 /**
@@ -37,7 +45,7 @@ class DailyReminderWorker(
 ) : CoroutineWorker(appContext, workerParams) {
 
     override suspend fun doWork(): Result {
-        if (!ReminderConfig.isReminderEnabled) {
+        if (!ReminderConfig.isEnabled(appContext)) {
             Logger.d(TAG, "Daily reminder is disabled via ReminderConfig.")
             return Result.success()
         }
@@ -122,8 +130,6 @@ class DailyReminderWorker(
             // Cancel legacy WorkManager periodic job so it never fires at random times.
             WorkManager.getInstance(context).cancelUniqueWork(WORK_NAME)
 
-            if (!ReminderConfig.isReminderEnabled) return
-
             val tashkentTz = java.util.TimeZone.getTimeZone(TASHKENT_TZ_ID)
             val now = Calendar.getInstance(tashkentTz)
             val target = Calendar.getInstance(tashkentTz).apply {
@@ -144,6 +150,10 @@ class DailyReminderWorker(
                 intent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
+            if (!ReminderConfig.isEnabled(context)) {
+                alarmManager.cancel(pendingIntent)
+                return
+            }
 
             val canExact = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 alarmManager.canScheduleExactAlarms()

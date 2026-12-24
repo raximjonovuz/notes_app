@@ -7,6 +7,7 @@ import {
   clearAuthSession,
   updateLastActive,
   setUnsyncedNote,
+  getUnsyncedNotes,
 } from './storage';
 
 export { getStoredToken, setStoredToken, getStoredUser, setStoredUser };
@@ -32,6 +33,26 @@ const API_BASE: string = (() => {
   // Otherwise default to the live worker
   return DEFAULT_PROD_API;
 })();
+
+/** The note was changed on another device; `server` is its current version. */
+class NoteConflictError extends Error {
+  server: Note;
+  constructor(server: Note) {
+    super('Note changed on another device');
+    this.server = server;
+  }
+}
+
+/** What `saveNote` did. `copy` is another device's version, kept as a separate note. */
+export interface SaveResult {
+  note: Note;
+  copy?: Note;
+}
+
+// Saves of one note run one after another, each on top of the version the
+// previous one produced; otherwise quick edits would conflict with themselves.
+const saveQueue = new Map<string, Promise<unknown>>();
+const savedChangeId = new Map<string, number>();
 
 async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   const token = getStoredToken();
@@ -61,9 +82,11 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
     let msg = `So'rov xatosi (${res.status})`;
     try {
       const errData = await res.json();
+      if (res.status === 409 && errData?.note) throw new NoteConflictError(errData.note);
       if (errData && errData.error) msg = errData.error;
       else if (errData && errData.message) msg = errData.message;
-    } catch {
+    } catch (e) {
+      if (e instanceof NoteConflictError) throw e;
       // not json
     }
     throw new Error(msg);
@@ -77,15 +100,91 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   return res.json() as Promise<T>;
 }
 
+// Note text decides these addresses, so the token may only go to our own servers.
+const FILE_ORIGINS = new Set([DEFAULT_PROD_API, 'https://notes.raximjonov.uz']);
+
+export function isOwnFileUrl(url: string): boolean {
+  try {
+    const parsed = new URL(url, window.location.origin);
+    const own =
+      parsed.origin === window.location.origin ||
+      FILE_ORIGINS.has(parsed.origin) ||
+      (API_BASE !== '' && parsed.origin === new URL(API_BASE).origin);
+    return own && parsed.pathname.startsWith('/files/');
+  } catch {
+    return false;
+  }
+}
+
 export async function fetchProtectedMedia(url: string): Promise<Blob> {
   const token = getStoredToken();
-  const sameService = url.includes('/files/');
+  const sameService = isOwnFileUrl(url);
   const res = await fetch(url, sameService && token ? { headers: { Authorization: `Bearer ${token}` } } : {});
   if (!res.ok) throw new Error(`Media ${res.status}`);
   return res.blob();
 }
 
+async function postNote(note: Note, extra: Record<string, unknown>): Promise<Note> {
+  const now = Date.now();
+  const res = await request<{ note: Note }>('/notes', {
+    method: 'POST',
+    body: JSON.stringify({
+      id: note.id,
+      title: note.title || '',
+      content: note.content || '',
+      is_favorite: note.is_favorite ? 1 : 0,
+      is_trashed: note.is_trashed ? 1 : 0,
+      background_color: note.background_color ?? 0,
+      background_color_key: note.background_color_key || 'default',
+      updated_at: note.updated_at || now,
+      created_at: note.created_at || now,
+      ...extra,
+    }),
+  });
+  return res.note;
+}
+
+/**
+ * Sends the note together with the version it is based on. If another device
+ * saved a newer one, nothing is lost: a star or colour change is applied to the
+ * newer text, and when both sides changed the text both are kept.
+ */
+async function sendNote(note: Note, textChanged: boolean): Promise<SaveResult> {
+  let mine = note;
+  let base = Math.max(note.change_id ?? 0, savedChangeId.get(note.id) ?? 0);
+  let copy: Note | undefined;
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const saved = await postNote(mine, { base_change_id: base, undelete: textChanged });
+      return { note: saved, copy };
+    } catch (e) {
+      if (!(e instanceof NoteConflictError) || attempt >= 3) throw e;
+      const server = e.server;
+      base = server.change_id;
+      if (server.deleted_at) {
+        if (!textChanged) return { note: server };
+      } else if (!textChanged) {
+        mine = { ...mine, title: server.title, content: server.content };
+      } else if (server.title !== mine.title || server.content !== mine.content) {
+        copy = await postNote({ ...server, id: crypto.randomUUID() }, { base_change_id: 0 });
+      }
+    }
+  }
+}
+
 export const api = {
+  // Swaps the token for a fresh one so an active user is never signed out.
+  async refreshToken(): Promise<void> {
+    const { token } = await request<{ token: string }>('/auth/refresh', { method: 'POST' });
+    setStoredToken(token);
+  },
+
+  /** Permanently deletes the account and everything stored for it. */
+  async deleteAccount(): Promise<void> {
+    await request('/auth/account', { method: 'DELETE' });
+    clearAuthSession();
+  },
+
   // Google Auth (Mobile 1:1)
   async loginGoogle(idToken: string): Promise<{ token: string; user: User }> {
     const data = await request<{ token: string; user: User }>('/auth/google', {
@@ -129,27 +228,18 @@ export const api = {
     }
   },
 
-  async saveNote(note: Partial<Note> & { id: string }): Promise<{ note: Note }> {
-    const now = Date.now();
-    const payload = {
-      id: note.id,
-      title: note.title || '',
-      content: note.content || '',
-      is_favorite: note.is_favorite ? 1 : 0,
-      is_trashed: note.is_trashed ? 1 : 0,
-      background_color: note.background_color ?? 0,
-      background_color_key: note.background_color_key || 'default',
-      updated_at: note.updated_at || now,
-      created_at: note.created_at || now,
-    };
-    try {
-      const saved = await request<{ note: Note }>('/notes', { method: 'POST', body: JSON.stringify(payload) });
-      setUnsyncedNote(payload.id, null);
-      return saved;
-    } catch (e) {
-      setUnsyncedNote(payload.id, payload as Note);
-      throw e;
-    }
+  saveNote(note: Note, textChanged = true): Promise<SaveResult> {
+    // Remember it first: the page may be closed before the server answers.
+    setUnsyncedNote(note.id, { ...note, textChanged });
+    const previous = saveQueue.get(note.id) ?? Promise.resolve();
+    const run = previous.catch(() => {}).then(async () => {
+      const result = await sendNote(note, textChanged);
+      savedChangeId.set(note.id, result.note.change_id);
+      if (getUnsyncedNotes()[note.id]?.updated_at === note.updated_at) setUnsyncedNote(note.id, null);
+      return result;
+    });
+    saveQueue.set(note.id, run);
+    return run;
   },
 
   async deleteNote(id: string): Promise<{ deleted: string; change_id: number }> {

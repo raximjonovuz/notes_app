@@ -53,9 +53,16 @@ class BackgroundSyncWorker(
                     Result.success()
                 }
                 is NotesSyncRepository.SyncOutcome.Unauthorized -> {
-                    Logger.w("BackgroundSyncWorker", "doWork: 401 — session cleared, no retry")
+                    Logger.w("BackgroundSyncWorker", "doWork: 401 — session expired, no retry")
                     // Don't retry: the session is gone, retrying will just
                     // 401 again. The UI will route the user to Login.
+                    Result.success()
+                }
+                is NotesSyncRepository.SyncOutcome.Failed
+                    if (outcome.reason?.startsWith("HTTP 4") == true) -> {
+                    // The server refuses this note as it is (for example, too
+                    // large). Repeating the same request can't help.
+                    Logger.w("BackgroundSyncWorker", "doWork: rejected (${outcome.reason}), no retry")
                     Result.success()
                 }
                 is NotesSyncRepository.SyncOutcome.Failed -> {

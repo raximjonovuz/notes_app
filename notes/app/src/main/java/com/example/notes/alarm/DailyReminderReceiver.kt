@@ -12,7 +12,7 @@ import com.example.notes.work.ReminderConfig
  */
 class DailyReminderReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        if (!ReminderConfig.isReminderEnabled) return
+        if (!ReminderConfig.isEnabled(context)) return
         DailyReminderWorker.sendNotificationNow(context)
         DailyReminderWorker.schedule(context)
     }

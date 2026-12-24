@@ -180,6 +180,7 @@ class PushDeferLocalImageTest {
         override fun getReminderNotes(userId: Int) = kotlinx.coroutines.flow.flowOf(emptyList<com.example.notes.data.local.NoteEntity>())
         override fun searchReminderNotes(query: String, userId: Int) = kotlinx.coroutines.flow.flowOf(emptyList<com.example.notes.data.local.NoteEntity>())
         override fun getReminderCount(userId: Int) = kotlinx.coroutines.flow.flowOf(0)
+        override suspend fun deleteAllForUser(userId: Int) {}
         override suspend fun getNotesWithActiveReminders(): List<com.example.notes.data.local.NoteEntity> = emptyList()
         override suspend fun updateReminder(id: Long, reminderAt: Long?, reminderRepeat: String, reminderAlertMode: String) {}
     }

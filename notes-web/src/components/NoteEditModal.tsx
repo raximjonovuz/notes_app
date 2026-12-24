@@ -16,14 +16,17 @@ interface NoteEditModalProps {
   onClose: () => void;
 }
 
-export const NoteEditModal: React.FC<NoteEditModalProps> = ({ note, onClose }) => {
-  const { editNote, trashNote, togglePin, toggleFavorite } = useNotes();
+export const NoteEditModal: React.FC<NoteEditModalProps> = ({ note, onClose }) =>
+  note ? <NoteEditor key={note.id} note={note} onClose={onClose} /> : null;
+
+const NoteEditor: React.FC<{ note: Note; onClose: () => void }> = ({ note: opened, onClose }) => {
+  const { notes, editNote, trashNote, togglePin, toggleFavorite } = useNotes();
+  // The stored note as it is now; saving goes on top of it.
+  const note = notes.find((n) => n.id === opened.id) ?? opened;
   const { isDark } = useTheme();
   const { t } = useLanguage();
 
-  if (!note) return null;
-
-  const parsed = parseNoteContent(note.content);
+  const [parsed] = useState(() => parseNoteContent(opened.content));
 
   const [title, setTitle] = useState(note.title);
   const [content, setContent] = useState(parsed.displayText);
@@ -56,7 +59,11 @@ export const NoteEditModal: React.FC<NoteEditModalProps> = ({ note, onClose }) =
     }
   }, [checklists, pendingFocus]);
 
-  const handleSaveAndClose = async () => {
+  const discarded = useRef(false);
+  const lastSaved = useRef<string | null>(null);
+
+  const save = () => {
+    if (discarded.current) return;
     let finalChecklists = [...checklists];
     if (newChecklistText.trim()) {
       finalChecklists.push({
@@ -68,23 +75,47 @@ export const NoteEditModal: React.FC<NoteEditModalProps> = ({ note, onClose }) =
     // Clean up empty checklist items
     finalChecklists = finalChecklists.filter((item) => item.text.trim().length > 0);
 
-    const finalContent = updateNoteContent(note.content, content, finalChecklists, images);
-    const changed =
-      finalContent !== note.content ||
-      title.trim() !== note.title ||
-      colorKey !== (note.background_color_key || 'default');
+    // Opening and closing a note must not rewrite it, so compare with what
+    // this window last held, not with the stored note.
+    const fields = JSON.stringify([title.trim(), content, finalChecklists.map((i) => [i.text, i.checked]), images, colorKey]);
+    if (lastSaved.current === null) lastSaved.current = fields;
+    if (fields === lastSaved.current) return;
+    lastSaved.current = fields;
 
-    // Opening and closing a note must not rewrite it.
-    if (changed) {
-      await editNote(note.id, {
-        title: title.trim(),
-        content: finalContent,
-        background_color_key: colorKey,
-        colorKey,
-      });
-    }
-    onClose();
+    const finalContent = updateNoteContent(note.content, content, finalChecklists, images);
+    const textChanged = finalContent !== note.content || title.trim() !== note.title;
+    editNote(note.id, {
+      ...(textChanged ? { title: title.trim(), content: finalContent } : {}),
+      background_color_key: colorKey,
+      colorKey,
+    });
   };
+  const saveRef = useRef(save);
+  saveRef.current = save;
+
+  // Save shortly after the last keystroke, and whenever the window goes away
+  // (Close, browser Back, tab closed), so typed text never depends on a button.
+  useEffect(() => {
+    if (lastSaved.current === null) {
+      saveRef.current(); // first run only records what was opened
+      return;
+    }
+    const timer = setTimeout(() => saveRef.current(), 1500);
+    return () => clearTimeout(timer);
+  }, [title, content, checklists, newChecklistText, images, colorKey]);
+
+  useEffect(() => {
+    const flush = () => saveRef.current();
+    window.addEventListener('pagehide', flush);
+    document.addEventListener('visibilitychange', flush);
+    return () => {
+      window.removeEventListener('pagehide', flush);
+      document.removeEventListener('visibilitychange', flush);
+      flush();
+    };
+  }, []);
+
+  const handleSaveAndClose = () => onClose();
 
   const handleToggleChecklist = (index: number) => {
     setChecklists((prev) =>
@@ -507,6 +538,8 @@ export const NoteEditModal: React.FC<NoteEditModalProps> = ({ note, onClose }) =
             <button
               type="button"
               onClick={() => {
+                save();
+                discarded.current = true;
                 trashNote(note.id);
                 onClose();
               }}

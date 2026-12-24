@@ -8,6 +8,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.notes.data.local.NoteEntity
+import com.example.notes.data.local.mediaOnlyChanges
+import com.example.notes.data.local.withMediaUris
 import com.example.notes.data.local.AuthStore
 import com.example.notes.data.remote.ApiClient
 import com.example.notes.data.remote.NotesSyncRepository
@@ -26,6 +28,7 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -204,6 +207,56 @@ class NoteEditViewModel(
     private var originalContent: String = ""
     private var originalColor: Int = 0
 
+    /** Note text exactly as last read from or written to the database. */
+    private var storedContent: String = ""
+    private var storedTitle: String = ""
+
+    /** What [performSaveLocked] last persisted, to skip saves that change nothing. */
+    private var savedSnapshot: SavedFields? = null
+
+    private data class SavedFields(
+        val title: String,
+        val content: String,
+        val color: Int,
+        val pinned: Boolean,
+        val favorite: Boolean,
+        val reminderAt: Long?,
+        val reminderRepeat: String,
+        val reminderAlertMode: String
+    )
+
+    private fun NoteEditState.savedFields(content: String) = SavedFields(
+        title, content, backgroundColor, isPinned, isFavorite,
+        reminderAt, reminderRepeat, reminderAlertMode
+    )
+
+    private fun serializeForSave(state: NoteEditState): String = serializeBlocksToContent(
+        state.blocks.map { b ->
+            if (b is ContentBlock.TextBlock) b.copy(styleRanges = StyleRanges.dropAnchors(b.styleRanges))
+            else b
+        }
+    )
+
+    /**
+     * An upload finished. Only the address is swapped, in the stored note as
+     * it is now: this editor may already be closed, and the note reopened and
+     * edited further, so writing our own old copy would lose that text.
+     */
+    private suspend fun onMediaUploaded(localUri: String, remoteUrl: String) {
+        val uris = mapOf(localUri to remoteUrl)
+        val noteId = saveMutex.withLock {
+            _state.update { it.copy(blocks = it.blocks.withMediaUris(uris)) }
+            _state.value.id
+        }
+        if (noteId == 0L) {
+            saveNow()
+            return
+        }
+        if (repository.replaceMediaUri(noteId, localUri, remoteUrl)) {
+            syncRepository.pushLocalChangesDebounced()
+        }
+    }
+
     private fun pushUndoSnapshot() {
         if (undoStack.size >= maxUndo) undoStack.removeFirst()
         undoStack.addLast(_state.value)
@@ -310,6 +363,9 @@ class NoteEditViewModel(
                 originalTitle = note.title
                 originalContent = serializeBlocksToContent(blocks)
                 originalColor = note.backgroundColor
+                storedContent = note.content
+                storedTitle = note.title
+                savedSnapshot = _state.value.let { it.savedFields(serializeForSave(it)) }
             } else {
                 _state.value = NoteEditState(isNew = true)
                 originalTitle = ""
@@ -384,26 +440,12 @@ class NoteEditViewModel(
                     onSuccess = { response ->
                         Logger.d("NoteEditVM",
                             "retryImageUpload: OK for $localUri -> ${response.url}")
-                        val fresh = _state.value
-                        val rewritten = fresh.blocks.map { block ->
-                            if (block is ContentBlock.ImageBlock &&
-                                block.uri == localUri
-                            ) {
-                                block.copy(uri = response.url)
-                            } else block
-                        }
-                        if (rewritten != fresh.blocks) {
-                            _state.value = fresh.copy(blocks = rewritten)
-                            // The saved content now carries the public
-                            // URL, so the next push replaces the
-                            // `pending-image:` marker with it.
-                            saveNow()
-                        }
+                        onMediaUploaded(localUri, response.url)
                         // The image is on the server now — clear the
                         // retry budget so the note isn't deferred
                         // any more.
                         com.example.notes.util.ImageRetryStore
-                            .reset(appContext, fresh.id)
+                            .reset(appContext, _state.value.id)
                         emitMessage(com.example.notes.ui.i18n.LanguageManager.currentStrings(appContext).imageUploadedMessage)
                     },
                     onFailure = { e ->
@@ -650,21 +692,7 @@ class NoteEditViewModel(
                             "NoteEditVM",
                             "addImageUri: upload OK local=$localUriString -> url=${response.url}"
                         )
-                        val fresh = _state.value
-                        val rewritten = fresh.blocks.map { block ->
-                            if (block is ContentBlock.ImageBlock && block.uri == localUriString) {
-                                block.copy(uri = response.url)
-                            } else block
-                        }
-                        if (rewritten != fresh.blocks) {
-                            _state.value = fresh.copy(blocks = rewritten)
-                            // saveNow() funnels through
-                            // performSaveLocked which ends with
-                            // pushLocalChangesDebounced() — that
-                            // already covers the new dirty bit, so we
-                            // don't need a separate push trigger here.
-                            saveNow()
-                        }
+                        onMediaUploaded(localUriString, response.url)
                     },
                     onFailure = { e ->
                         // Log.e (not Logger.w) so the failure shows up
@@ -747,16 +775,7 @@ class NoteEditViewModel(
                 val result = ApiClient.uploadAudio(localUriString.toUri(), durationMs, appContext)
                 result.fold(
                     onSuccess = { response ->
-                        val fresh = _state.value
-                        val rewritten = fresh.blocks.map { block ->
-                            if (block is ContentBlock.AudioBlock && block.uri == localUriString) {
-                                block.copy(uri = response.url)
-                            } else block
-                        }
-                        if (rewritten != fresh.blocks) {
-                            _state.value = fresh.copy(blocks = rewritten)
-                            saveNow()
-                        }
+                        onMediaUploaded(localUriString, response.url)
                     },
                     onFailure = { e ->
                         Logger.w("NoteEditVM", "addAudioRecording: R2 upload failed, kept local", e)
@@ -1372,7 +1391,7 @@ class NoteEditViewModel(
     private suspend fun performSaveLocked() {
         saveMutex.withLock {
             if (isTrashedOrDeleted) return@withLock
-            val current = _state.value
+            var current = _state.value
             val hasAnyImage = current.blocks.any { it is ContentBlock.ImageBlock }
             val hasAnyAudio = current.blocks.any { it is ContentBlock.AudioBlock }
             val hasAnyText = current.blocks.any { block ->
@@ -1385,22 +1404,23 @@ class NoteEditViewModel(
                     }
                 }
             }
-            val isCompletelyEmpty = current.title.isBlank() && !hasAnyImage && !hasAnyAudio && !hasAnyText
+            val isCompletelyEmpty = current.title.isBlank() && !hasAnyImage && !hasAnyAudio &&
+                !hasAnyText && current.reminderAt == null
             if (isCompletelyEmpty && current.id == 0L) {
                 return@withLock
             }
 
             _saveStatus.value = SaveStatus.Saving
 
-            val now = System.currentTimeMillis()
-            val cleanedBlocks = current.blocks.map { b ->
-                if (b is ContentBlock.TextBlock) b.copy(styleRanges = StyleRanges.dropAnchors(b.styleRanges))
-                else b
+            // Nothing to write (Back without typing). Saving anyway would mark
+            // the note as edited and overwrite a newer version from another device.
+            if (current.id != 0L && current.savedFields(serializeForSave(current)) == savedSnapshot) {
+                _saveStatus.value = SaveStatus.Saved(current.id)
+                return@withLock
             }
-            val serializedContent = serializeBlocksToContent(cleanedBlocks)
-            val uris = extractUrisFromContent(serializedContent)
-            val lastTextBlock = cleanedBlocks.lastOrNull { it is ContentBlock.TextBlock }
-                as? ContentBlock.TextBlock
+
+            val now = System.currentTimeMillis()
+            var serializedContent = serializeForSave(current)
 
             val finalId: Long
             try {
@@ -1409,6 +1429,9 @@ class NoteEditViewModel(
                     // the active session, serverId stays null, isFavorite /
                     // isTrashed / isPinned default to false (a brand new
                     // note has none of these flags set).
+                    val lastTextBlock = current.blocks.lastOrNull { it is ContentBlock.TextBlock }
+                        as? ContentBlock.TextBlock
+                    val uris = extractUrisFromContent(serializedContent)
                     val toInsert = NoteEntity(
                         id = 0L,
                         title = current.title,
@@ -1435,37 +1458,79 @@ class NoteEditViewModel(
                     )
                     id
                 } else {
-                    // UPDATE — load the previous row so we preserve
-                    // serverId, userId, createdAt.
-                    val existing = repository.getNoteById(current.id)
-                    val merged = (existing
-                        ?: NoteEntity(
-                            id = current.id,
-                            title = "",
-                            content = "",
-                            createdAt = now,
-                            updatedAt = now
+                    // UPDATE — the row may have changed since we read it: an
+                    // upload replaced an address, or a sync brought another
+                    // device's edit. Look first, never overwrite blindly.
+                    var saved: NoteEntity? = null
+                    while (saved == null) {
+                        val existing = repository.getNoteById(current.id)
+                        if (existing != null && (existing.content != storedContent || existing.title != storedTitle)) {
+                            val uploaded = mediaOnlyChanges(storedContent, existing.content)
+                                ?.takeIf { existing.title == storedTitle }
+                            if (uploaded != null) {
+                                _state.update { it.copy(blocks = it.blocks.withMediaUris(uploaded)) }
+                                current = current.copy(blocks = current.blocks.withMediaUris(uploaded))
+                                serializedContent = serializeForSave(current)
+                            } else if (savedSnapshot?.let {
+                                    it.title == current.title && it.content == serializedContent
+                                } == true
+                            ) {
+                                // Only a star, colour or reminder changed here:
+                                // take the other device's text.
+                                val before = current
+                                current = current.copy(
+                                    title = existing.title,
+                                    blocks = parseBlocksFromContent(existing.content)
+                                )
+                                serializedContent = serializeForSave(current)
+                                val taken = current
+                                _state.update {
+                                    if (it.blocks == before.blocks && it.title == before.title) {
+                                        it.copy(title = taken.title, blocks = taken.blocks)
+                                    } else it
+                                }
+                            } else {
+                                // Both versions matter: ours stays in this note,
+                                // the other device's becomes a separate one.
+                                repository.insertNote(
+                                    existing.copy(
+                                        id = 0L,
+                                        serverId = null,
+                                        serverChangeId = 0,
+                                        serverUpdatedAt = 0,
+                                        baseTitle = null,
+                                        baseContent = null,
+                                        reminderAt = null,
+                                        isConflict = true,
+                                        conflictOriginalId = existing.serverId
+                                    ),
+                                    existing.userId
+                                )
+                            }
+                            storedContent = existing.content
+                            storedTitle = existing.title
+                        }
+                        val lastTextBlock = current.blocks.lastOrNull { it is ContentBlock.TextBlock }
+                            as? ContentBlock.TextBlock
+                        val merged = (existing
+                            ?: NoteEntity(id = current.id, createdAt = now, updatedAt = now)
+                            ).copy(
+                            title = current.title,
+                            content = serializedContent,
+                            backgroundColor = current.backgroundColor,
+                            fontWeight = if (lastTextBlock?.styleRanges?.any { it.bold } == true) 1 else 0,
+                            textSize = lastTextBlock?.fontSize ?: 1,
+                            imageUris = joinImageUris(extractUrisFromContent(serializedContent)),
+                            isPinned = current.isPinned,
+                            isFavorite = current.isFavorite,
+                            reminderAt = current.reminderAt,
+                            reminderRepeat = current.reminderRepeat,
+                            reminderAlertMode = current.reminderAlertMode
                         )
-                        ).copy(
-                        title = current.title,
-                        content = serializedContent,
-                        updatedAt = now,
-                        backgroundColor = current.backgroundColor,
-                        fontWeight = if (lastTextBlock?.styleRanges?.any { it.bold } == true) 1 else 0,
-                        textSize = lastTextBlock?.fontSize ?: 1,
-                        imageUris = joinImageUris(uris),
-                        isPinned = current.isPinned,
-                        isFavorite = current.isFavorite,
-                        reminderAt = current.reminderAt,
-                        reminderRepeat = current.reminderRepeat,
-                        reminderAlertMode = current.reminderAlertMode
-                    )
-                    repository.updateNote(merged)
-                    Logger.d(
-                        "NoteEditVM",
-                        "performSaveLocked: updated id=${merged.id} activeUserId=${repository.activeUserId()} userId=${merged.userId} serverId=${merged.serverId}"
-                    )
-                    merged.id
+                        saved = repository.updateNoteIfContent(merged, existing?.content ?: "")
+                    }
+                    Logger.d("NoteEditVM", "performSaveLocked: updated id=${saved.id} serverId=${saved.serverId}")
+                    saved.id
                 }
             } catch (t: Throwable) {
                 Logger.w("NoteEditVM", "performSaveLocked: save failed", t)
@@ -1476,12 +1541,12 @@ class NoteEditViewModel(
             // Promote state.id and originalContent BEFORE any other code
             // (or the next onChange) can read them — this is the core of
             // the V4.3.1 race-condition fix.
-            _state.value = _state.value.copy(
-                id = finalId,
-                isNew = false,
-                isSaved = true,
-                isDirty = false
-            )
+            // `update`, not a plain write: the user may type a character while
+            // this runs, and a plain write would drop it.
+            _state.update { it.copy(id = finalId, isNew = false, isSaved = true, isDirty = false) }
+            storedContent = serializedContent
+            storedTitle = current.title
+            savedSnapshot = current.savedFields(serializedContent)
             originalTitle = current.title
             originalContent = serializedContent
             originalColor = current.backgroundColor
@@ -1558,8 +1623,11 @@ class NoteEditViewModel(
      * cancelled when the editor ViewModel is cleared by navController.popBackStack().
      */
     fun flushPendingPush() {
+        val save = pendingSaveJob
         applicationScope.launch {
             try {
+                // Upload what was just typed, not the version before it.
+                save?.join()
                 val pushed = syncRepository.flushPendingPush()
                 if (pushed > 0) {
                     Logger.d("NoteEditVM", "flushPendingPush: $pushed note(s)")

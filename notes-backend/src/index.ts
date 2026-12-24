@@ -1,9 +1,10 @@
 import { Env } from './types';
 import { corsHeaders, errorResponse, getUserId } from './utils';
-import { googleAuthRoute, loginRoute, logoutRoute, meRoute, registerRoute } from './routes/auth';
+import { deleteAccountRoute, googleAuthRoute, loginRoute, logoutRoute, meRoute, refreshRoute, registerRoute } from './routes/auth';
 import { deleteNote, getNote, listNotes, upsertNote, runRetention } from './routes/notes';
 import { cleanupOrphanAudios, deleteFile, handleAudioUpload, handleUpload, serveFile } from './routes/upload';
 import { adminDashboardRoute, recordSessionRoute, runTelemetryRetention } from './routes/telemetry';
+import { cleanupRateLimits } from './rate_limit';
 import {
     adminUpdateUserVoiceLimitRoute,
     adminUpdateVoiceSettingsRoute,
@@ -23,7 +24,8 @@ export default {
 
         // Single outer try/catch so server-side misconfiguration (missing
         // JWT_SECRET, etc.) translates to a 500 rather than a 5xx-shaped
-        // crash. Route handlers stay throw-clean.
+        // crash. Routes are awaited: a returned promise would reject outside
+        // this block and reach the client as a bare platform error.
         try {
             // CORS preflight
             if (method === 'OPTIONS') {
@@ -39,30 +41,30 @@ export default {
 
             // Public auth routes
             if (path === '/auth/register' && method === 'POST') {
-                return registerRoute(request, env);
+                return await registerRoute(request, env);
             }
             if (path === '/auth/login' && method === 'POST') {
-                return loginRoute(request, env);
+                return await loginRoute(request, env);
             }
             if (path === '/auth/google' && method === 'POST') {
-                return googleAuthRoute(request, env);
+                return await googleAuthRoute(request, env);
             }
 
             // Telemetry route (accepts both anonymous and authenticated device sessions)
             if (path === '/telemetry/session' && method === 'POST') {
-                return recordSessionRoute(request, env);
+                return await recordSessionRoute(request, env);
             }
 
             // Admin dashboard & settings API (authenticates via X-Admin-Key or Admin Bearer JWT)
             if (path === '/admin/dashboard' && method === 'GET') {
-                return adminDashboardRoute(request, env);
+                return await adminDashboardRoute(request, env);
             }
             if (path === '/admin/voice-settings' && method === 'PATCH') {
-                return adminUpdateVoiceSettingsRoute(request, env);
+                return await adminUpdateVoiceSettingsRoute(request, env);
             }
             const adminUserVoiceMatch = path.match(/^\/admin\/users\/(\d+)\/voice-limit$/);
             if (adminUserVoiceMatch && method === 'PATCH') {
-                return adminUpdateUserVoiceLimitRoute(request, env, Number(adminUserVoiceMatch[1]));
+                return await adminUpdateUserVoiceLimitRoute(request, env, Number(adminUserVoiceMatch[1]));
             }
 
             // If not an API request, let Cloudflare Workers Static Assets serve it (Web App SPA)
@@ -75,7 +77,7 @@ export default {
                 path.startsWith('/ai') ||
                 path.startsWith('/admin/');
             if (!isApiRequest && env.ASSETS) {
-                return env.ASSETS.fetch(request);
+                return await env.ASSETS.fetch(request);
             }
 
             // Root fallback if static assets are not bound
@@ -96,47 +98,53 @@ export default {
             }
 
             if (path === '/auth/me' && method === 'GET') {
-                return meRoute(userId, env);
+                return await meRoute(userId, env);
             }
             if (path === '/auth/logout' && method === 'POST') {
-                return logoutRoute(userId, env);
+                return await logoutRoute(userId, env);
+            }
+            if (path === '/auth/refresh' && method === 'POST') {
+                return await refreshRoute(userId, env);
+            }
+            if (path === '/auth/account' && method === 'DELETE') {
+                return await deleteAccountRoute(userId, env);
             }
             if (path === '/notes' && method === 'GET') {
-                return listNotes(request, userId, env);
+                return await listNotes(request, userId, env);
             }
             if (path === '/notes' && method === 'POST') {
-                return upsertNote(request, userId, env);
+                return await upsertNote(request, userId, env);
             }
             if (path.startsWith('/notes/') && method === 'GET') {
-                return getNote(path, userId, env);
+                return await getNote(path, userId, env);
             }
             if (path.startsWith('/notes/') && method === 'DELETE') {
-                return deleteNote(path, userId, env);
+                return await deleteNote(path, userId, env);
             }
             if (path === '/upload' && method === 'POST') {
-                return handleUpload(request, env, userId);
+                return await handleUpload(request, env, userId);
             }
             if (path === '/upload/audio' && method === 'POST') {
-                return handleAudioUpload(request, env, userId);
+                return await handleAudioUpload(request, env, userId);
             }
             if (path === '/ai/quota' && method === 'GET') {
-                return getVoiceQuotaRoute(userId, env);
+                return await getVoiceQuotaRoute(userId, env);
             }
             if (path === '/ai/transcribe' && method === 'POST') {
-                return transcribeVoiceRoute(request, userId, env);
+                return await transcribeVoiceRoute(request, userId, env);
             }
             if (path.startsWith('/files/') && method === 'GET') {
-                return serveFile(path, userId, env);
+                return await serveFile(path, userId, env);
             }
             // A8 — explicit file delete. Owner-scoped: 404 for both
             // "no such key" and "key belongs to another user" so
             // cross-user existence is never leaked.
             if (path.startsWith('/files/') && method === 'DELETE') {
-                return deleteFile(path, userId, env);
+                return await deleteFile(path, userId, env);
             }
 
             if (env.ASSETS && !isApiRequest) {
-                return env.ASSETS.fetch(request);
+                return await env.ASSETS.fetch(request);
             }
 
             return errorResponse('Not Found', 404);
@@ -163,6 +171,7 @@ export default {
             await runRetention(env);
             await runTelemetryRetention(env);
             await cleanupOrphanAudios(env);
+            await cleanupRateLimits(env);
             // disabled: images.note_id is never populated; re-enable after binding
         })());
     },

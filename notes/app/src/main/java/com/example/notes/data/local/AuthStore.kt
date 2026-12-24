@@ -2,15 +2,22 @@ package com.example.notes.data.local
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.util.Base64
 import androidx.core.content.edit
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
 import com.example.notes.data.remote.ApiClient
 import com.example.notes.util.Logger
 import java.io.File
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.long
 
 /**
  * Persistent storage for **multiple** user sessions plus a pointer to the
@@ -54,8 +61,15 @@ object AuthStore {
         val userId: Int,
         val token: String,
         /** Epoch-ms of the last time this session was used (sign-in or switch). */
-        val lastUsedAtMs: Long = System.currentTimeMillis()
+        val lastUsedAtMs: Long = System.currentTimeMillis(),
+        /** The server no longer accepts [token]; notes stay readable, sync waits for a new sign-in. */
+        val expired: Boolean = false
     )
+
+    private val _sessionExpired = MutableStateFlow(false)
+
+    /** True while the active account has to sign in again before it can sync. */
+    val sessionExpired: StateFlow<Boolean> = _sessionExpired.asStateFlow()
 
     private val json: Json = Json {
         ignoreUnknownKeys = true
@@ -195,6 +209,7 @@ object AuthStore {
                 return null
             }
         ApiClient.authToken = session.token
+        _sessionExpired.value = session.expired
         return session
     }
 
@@ -226,6 +241,29 @@ object AuthStore {
             putString(KEY_ACTIVE_EMAIL, updated.email)
         }
         ApiClient.authToken = updated.token
+        _sessionExpired.value = updated.expired
+    }
+
+    /** Remembers that the server rejected the active token, without signing the user out. */
+    fun markExpired(context: Context) {
+        val active = getActive(context) ?: return
+        if (!active.expired) saveOrUpdate(context, active.copy(expired = true))
+    }
+
+    /** Stores a renewed token, unless the user switched or signed out meanwhile. */
+    fun replaceToken(context: Context, oldToken: String, newToken: String) {
+        val active = getActive(context) ?: return
+        if (active.token == oldToken) saveOrUpdate(context, active.copy(token = newToken, expired = false))
+    }
+
+    /** Reads the issue time inside the JWT; false when it can't be read. */
+    fun isTokenOlderThan(token: String, ageMs: Long, now: Long = System.currentTimeMillis()): Boolean {
+        val payload = token.split('.').getOrNull(1) ?: return false
+        return runCatching {
+            val text = String(Base64.decode(payload, Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP))
+            val issuedAtMs = Json.parseToJsonElement(text).jsonObject.getValue("iat").jsonPrimitive.long * 1000
+            now - issuedAtMs > ageMs
+        }.getOrDefault(false)
     }
 
     /**
@@ -246,6 +284,7 @@ object AuthStore {
             putString(KEY_ACTIVE_EMAIL, bumped.email)
         }
         ApiClient.authToken = bumped.token
+        _sessionExpired.value = bumped.expired
         return true
     }
 
@@ -271,6 +310,7 @@ object AuthStore {
         if (remaining.isEmpty()) {
             ApiClient.authToken = null
         }
+        _sessionExpired.value = getActive(context)?.expired ?: false
     }
 
     /** Removes every saved session and clears [ApiClient]'s bearer token. */
@@ -280,6 +320,7 @@ object AuthStore {
             remove(KEY_ACTIVE_EMAIL)
         }
         ApiClient.authToken = null
+        _sessionExpired.value = false
     }
 
     /**
@@ -292,6 +333,7 @@ object AuthStore {
             remove(KEY_ACTIVE_EMAIL)
         }
         ApiClient.authToken = null
+        _sessionExpired.value = false
     }
 }
 

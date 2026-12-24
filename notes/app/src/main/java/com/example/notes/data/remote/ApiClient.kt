@@ -203,6 +203,13 @@ object ApiClient {
         }
     }
 
+    /** Exchanges the current, still valid, token for a fresh one. */
+    suspend fun refreshToken(): Result<String> =
+        execute("/auth/refresh", method = "POST", body = "{}", TokenResponse.serializer()).map { it.token }
+
+    /** Permanently deletes the account and everything stored for it on the server. */
+    suspend fun deleteAccount(): Result<Unit> = executeUnit("/auth/account", method = "DELETE")
+
     /**
      * V4.2 — Google OAuth. Sends the ID token obtained from the Google
      * Sign-In SDK to the backend, which verifies it with Google and
@@ -378,8 +385,12 @@ object ApiClient {
      * `since=null` triggers a "first sync" payload: server returns
      * every live row for the user (no tombstones).
      */
-    suspend fun listNotes(since: Long? = null): Result<NotesListResponse> {
-        val path = if (since != null) "/notes?since=$since" else "/notes"
+    suspend fun listNotes(since: Long? = null, offset: Int = 0): Result<NotesListResponse> {
+        val path = when {
+            since != null -> "/notes?since=$since"
+            offset > 0 -> "/notes?offset=$offset"
+            else -> "/notes"
+        }
         return execute(path, method = "GET", body = null, NotesListResponse.serializer())
     }
 
@@ -391,8 +402,15 @@ object ApiClient {
      */
     suspend fun upsertNote(note: NoteSyncDto): Result<NoteSyncDto> {
         val body = json.encodeToString(NoteSyncDto.serializer(), note)
-        return execute("/notes", method = "POST", body = body, UpsertNoteResponse.serializer())
-            .map { it.note }
+        return execute(
+            "/notes", method = "POST", body = body, UpsertNoteResponse.serializer(),
+            onHttpError = { code, text ->
+                if (code == 409) {
+                    runCatching { json.decodeFromString(UpsertNoteResponse.serializer(), text).note }
+                        .getOrNull()?.let { NoteConflictException(it) }
+                } else null
+            }
+        ).map { it.note }
     }
 
     suspend fun deleteNote(id: String): Result<Unit> = executeUnit("/notes/$id", method = "DELETE")
@@ -786,7 +804,9 @@ object ApiClient {
         path: String,
         method: String,
         body: String?,
-        serializer: KSerializer<T>
+        serializer: KSerializer<T>,
+        /** Turns a status code + raw body into a typed error; null = the generic one. */
+        onHttpError: (Int, String) -> Throwable? = { _, _ -> null }
     ): Result<T> = withContext(Dispatchers.IO) {
         val request = try {
             buildRequest(path, method, body)
@@ -803,7 +823,8 @@ object ApiClient {
                     val masked = maskSensitiveFields(text)
                     logHttpFailure(method, path, response.code, masked)
                     return@withContext Result.failure<T>(
-                        IOException("HTTP ${response.code}: ${masked.take(200)}")
+                        onHttpError(response.code, text)
+                            ?: IOException("HTTP ${response.code}: ${masked.take(200)}")
                     )
                 }
                 if (text.isBlank()) {
@@ -812,7 +833,7 @@ object ApiClient {
                 try {
                     Result.success(json.decodeFromString(serializer, text))
                 } catch (t: Throwable) {
-                    Logger.w(TAG, "Failed to parse $method $path response: $text", t)
+                    Logger.w(TAG, "Failed to parse $method $path response", t)
                     Result.failure<T>(t)
                 }
             }
@@ -954,8 +975,19 @@ data class NoteSyncDto(
     val client_updated_at: Long = 0,
     val created_at: Long = 0,
     val change_id: Long = 0,
-    val deleted_at: Long? = null
+    val deleted_at: Long? = null,
+    /**
+     * Request only: the last version of the note this phone has seen. If the
+     * server has a newer one it answers 409 instead of overwriting it.
+     */
+    val base_change_id: Long? = null
 )
+
+/** The note was changed on another device; [serverNote] is the current version. */
+class NoteConflictException(val serverNote: NoteSyncDto) : IOException("HTTP 409: note changed elsewhere")
+
+@Serializable
+data class TokenResponse(val token: String)
 
 @Serializable
 data class NotesListResponse(

@@ -21,22 +21,7 @@ class NoteSystemEventsReceiver : BroadcastReceiver() {
                 // Also reschedule the daily 20:00 Asia/Tashkent reminder
                 com.example.notes.work.DailyReminderWorker.schedule(context)
 
-                val dao = NoteDatabase.getDatabase(context).noteDao()
-                val scheduler = NoteAlarmScheduler(context)
-                val now = System.currentTimeMillis()
-
-                for (note in dao.getNotesWithActiveReminders()) {
-                    val trigger = note.reminderAt ?: continue
-                    if (trigger > now) {
-                        scheduler.scheduleReminder(note.id, trigger, note.reminderAlertMode)
-                    } else {
-                        val next = NoteAlarmScheduler.computeNextTrigger(trigger, note.reminderRepeat, now)
-                        if (next != null) {
-                            dao.updateReminder(note.id, next, note.reminderRepeat, note.reminderAlertMode)
-                            scheduler.scheduleReminder(note.id, next, note.reminderAlertMode)
-                        }
-                    }
-                }
+                ReminderRescheduler.run(context, NoteDatabase.getDatabase(context).noteDao())
             } finally {
                 pendingResult.finish()
             }

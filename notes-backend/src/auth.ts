@@ -89,7 +89,9 @@ export async function verifyPassword(password: string, stored: string): Promise<
 /* JWT (HS256) — header.payload.signature, all base64url encoded      */
 /* ------------------------------------------------------------------ */
 
-const JWT_TTL_SECONDS = 60 * 60 * 24 * 7; // A7: 30 → 7 kun
+// 30 days without opening the app. Active clients swap the token about once a
+// day (POST /auth/refresh); logout still revokes it at once via token_version.
+const JWT_TTL_SECONDS = 60 * 60 * 24 * 30;
 const JWT_SECRET_MIN_LENGTH = 32;
 
 /**

@@ -54,8 +54,12 @@ class NoteAlarmScheduler(private val context: Context) {
     }
 
     fun scheduleSnooze(noteId: Long, alertMode: String = ALERT_SOUND, delayMinutes: Int = 10) {
+        scheduleSnoozeAt(noteId, System.currentTimeMillis() + delayMinutes * 60_000L, alertMode)
+    }
+
+    fun scheduleSnoozeAt(noteId: Long, triggerAt: Long, alertMode: String) {
         if (noteId <= 0L) return
-        val triggerAt = System.currentTimeMillis() + delayMinutes * 60_000L
+        ReminderLog.setSnooze(context, noteId, triggerAt)
         val pendingIntent = buildReminderPendingIntent(noteId, isSnooze = true)
         scheduleInternal(
             triggerAtMillis = triggerAt,
@@ -67,6 +71,7 @@ class NoteAlarmScheduler(private val context: Context) {
 
     fun cancelReminder(noteId: Long) {
         if (noteId <= 0L) return
+        ReminderLog.clearSnooze(context, noteId)
         alarmManager.cancel(buildReminderPendingIntent(noteId, isSnooze = false))
         alarmManager.cancel(buildReminderPendingIntent(noteId, isSnooze = true))
     }

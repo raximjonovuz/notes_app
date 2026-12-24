@@ -743,11 +743,14 @@ class NotesSyncRepositorySyncTest {
                 )
             )
             burnRetryBudget(94L)
+            // The sync tries the picture again first; it still fails.
+            server.enqueue(MockResponse().setResponseCode(500))
             server.enqueue(upsertOk("uuid-keep-local", 50))
 
             val pushed = repo.pushLocalChanges()
             assertEquals("note must be pushed", 1, pushed)
-            server.takeRequest(2, TimeUnit.SECONDS)
+            assertEquals("/upload", server.takeRequest(2, TimeUnit.SECONDS)!!.path)
+            assertEquals("/notes", server.takeRequest(2, TimeUnit.SECONDS)!!.path)
 
             val afterPush = dao.getRowById(localId)!!
             assertEquals(
@@ -915,6 +918,7 @@ class NotesSyncRepositorySyncTest {
         // Three pages of 5 notes each; only the last page signals
         // has_more=false. Smaller pages keep the test fast and
         // still exercise the loop boundary.
+        SyncStore.setLastCursor(context, userId = 3, cursor = 1L)
         val pageSize = 5
         server.enqueue(listResponse(count = pageSize, syncCursor = 5, hasMore = true))
         server.enqueue(listResponse(count = pageSize, syncCursor = 10, hasMore = true))
@@ -932,13 +936,12 @@ class NotesSyncRepositorySyncTest {
             "pull must hit the server 3 times for 3 pages",
             3, recorded.size
         )
-        // First request: no `since` (fresh pull from a user that
-        // never synced). The repository's `getLastCursor` returns
-        // null so the URL is just `/notes`.
+        // First request resumes from the stored cursor. (A user that never
+        // synced pages by offset instead, see SyncDataLossTest.)
         val firstPath = recorded[0].path!!
         assertTrue(
-            "first page must NOT have a `since` param (got $firstPath)",
-            !firstPath.contains("since=")
+            "first page must resume from the stored cursor (got $firstPath)",
+            firstPath.endsWith("since=1")
         )
         // Subsequent pages MUST include `since=<cursor>` so the
         // server can keep them stateless.
@@ -1120,7 +1123,7 @@ class NotesSyncRepositorySyncTest {
             rows.filter {
                 it.userId == userId &&
                 it.deletedAt != null &&
-                it.serverChangeId > 0L
+                it.serverChangeId > 0L && it.dirtyRevision <= it.lastSyncedRevision
             }
         override suspend fun getAllNotesSnapshot(userId: Int): List<NoteEntity> =
             rows.filter { it.userId == userId && it.deletedAt == null }
@@ -1140,7 +1143,6 @@ class NotesSyncRepositorySyncTest {
                 val cur = rows[idx]
                 rows[idx] = cur.copy(
                     lastSyncedRevision = syncedRev,
-                    dirtyRevision = syncedRev,
                     serverChangeId = serverChangeId,
                     serverUpdatedAt = serverUpdatedAt,
                     baseTitle = baseTitle,
@@ -1160,6 +1162,7 @@ class NotesSyncRepositorySyncTest {
         override fun getReminderNotes(userId: Int): Flow<List<NoteEntity>> = MutableStateFlow(emptyList())
         override fun searchReminderNotes(query: String, userId: Int): Flow<List<NoteEntity>> = MutableStateFlow(emptyList())
         override fun getReminderCount(userId: Int): Flow<Int> = MutableStateFlow(0)
+        override suspend fun deleteAllForUser(userId: Int) { rows.removeAll { it.userId == userId } }
         override suspend fun getNotesWithActiveReminders(): List<NoteEntity> = emptyList()
         override suspend fun updateReminder(id: Long, reminderAt: Long?, reminderRepeat: String, reminderAlertMode: String) {}
     }

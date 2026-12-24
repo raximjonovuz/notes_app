@@ -65,10 +65,11 @@ object NoteNotificationHelper {
         }
     }
 
-    fun showNoteReminder(context: Context, note: NoteEntity) {
+    /** Returns false when the system does not let the app show notifications. */
+    fun showNoteReminder(context: Context, note: NoteEntity): Boolean {
         ensureChannelsCreated(context)
         val manager = NotificationManagerCompat.from(context)
-        if (!manager.areNotificationsEnabled()) return
+        if (!manager.areNotificationsEnabled()) return false
 
         val notifId = notificationIdFor(note.id)
         val isAlarm = note.reminderAlertMode == NoteAlarmScheduler.ALERT_ALARM
@@ -121,10 +122,12 @@ object NoteNotificationHelper {
             .addAction(0, "10 daqiqa keyin", snoozePendingIntent)
             .addAction(0, "Bajarildi", donePendingIntent)
 
-        try {
+        return try {
             manager.notify(notifId, builder.build())
+            true
         } catch (e: SecurityException) {
             Logger.w(TAG, "Missing notification permission: ${e.message}")
+            false
         }
     }
 

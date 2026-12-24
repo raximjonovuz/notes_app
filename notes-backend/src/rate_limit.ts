@@ -51,3 +51,9 @@ export async function checkRateLimit(
     const count = row?.count ?? 0;
     return { allowed: count <= limit, count, limit };
 }
+
+/** Old windows are useless, and their keys contain IP addresses. */
+export async function cleanupRateLimits(env: Env): Promise<void> {
+    const yesterday = Math.floor(Date.now() / 60_000) - 24 * 60;
+    await env.DB.prepare('DELETE FROM rate_limits WHERE window_start < ?').bind(yesterday).run();
+}

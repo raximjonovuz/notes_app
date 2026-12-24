@@ -204,8 +204,8 @@ fun AnimatedLoginFlow(
             }
     }
 
-    LaunchedEffect(state.isAuthenticated) {
-        if (state.isAuthenticated) onAuthenticated()
+    LaunchedEffect(state.completedLogins) {
+        if (state.completedLogins > 0) onAuthenticated()
     }
 
     val view = LocalView.current
@@ -645,8 +645,13 @@ fun AnimatedLoginFlow(
                                 .fillMaxWidth()
                                 .padding(vertical = 4.dp)
                                 .clickable {
-                                    viewModel.switchAccount(session.email) {
-                                        onAuthenticated()
+                                    if (session.expired) {
+                                        // Its token is no longer valid; ask Google for a new one.
+                                        launchGoogleSignIn()
+                                    } else {
+                                        viewModel.switchAccount(session.email) {
+                                            onAuthenticated()
+                                        }
                                     }
                                 },
                             shape = RoundedCornerShape(14.dp),

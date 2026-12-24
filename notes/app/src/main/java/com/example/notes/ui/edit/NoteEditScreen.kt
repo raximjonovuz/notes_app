@@ -249,6 +249,7 @@ fun NoteEditScreen(
     // the "Rasm yuklanmadi" badge + the retry action.
     val failedImageUris by viewModel.failedImageUris.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
+    val askForNotifications = com.example.notes.ui.components.rememberNotificationRequest()
     val context = LocalContext.current
     val s = appStrings()
     val firstBlockFocusRequester = remember { FocusRequester() }
@@ -1134,6 +1135,7 @@ fun NoteEditScreen(
             onSave = { reminderAt, repeat, alertMode ->
                 reminderSheetVisible = false
                 viewModel.setReminder(context, reminderAt, repeat, alertMode)
+                askForNotifications()
             },
             onRemove = {
                 reminderSheetVisible = false

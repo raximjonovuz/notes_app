@@ -273,7 +273,7 @@ class NotesSyncRepositoryTest {
             rows.filter {
                 it.userId == userId &&
                 it.deletedAt != null &&
-                it.serverChangeId > 0L
+                it.serverChangeId > 0L && it.dirtyRevision <= it.lastSyncedRevision
             }
         override suspend fun getAllNotesSnapshot(userId: Int): List<NoteEntity> =
             rows.filter { it.userId == userId && it.deletedAt == null }
@@ -293,7 +293,6 @@ class NotesSyncRepositoryTest {
                 val cur = rows[idx]
                 rows[idx] = cur.copy(
                     lastSyncedRevision = syncedRev,
-                    dirtyRevision = syncedRev,
                     serverChangeId = serverChangeId,
                     serverUpdatedAt = serverUpdatedAt,
                     baseTitle = cur.title,
@@ -313,6 +312,7 @@ class NotesSyncRepositoryTest {
         override fun getReminderNotes(userId: Int): Flow<List<NoteEntity>> = MutableStateFlow(emptyList())
         override fun searchReminderNotes(query: String, userId: Int): Flow<List<NoteEntity>> = MutableStateFlow(emptyList())
         override fun getReminderCount(userId: Int): Flow<Int> = MutableStateFlow(0)
+        override suspend fun deleteAllForUser(userId: Int) { rows.removeAll { it.userId == userId } }
         override suspend fun getNotesWithActiveReminders(): List<NoteEntity> = emptyList()
         override suspend fun updateReminder(id: Long, reminderAt: Long?, reminderRepeat: String, reminderAlertMode: String) {}
     }

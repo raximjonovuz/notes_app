@@ -36,7 +36,13 @@ data class AuthUiState(
      * [submitGoogle] can send it to the backend for one-time
      * validation. Cleared on every attempt (success or failure).
      */
-    val pendingNonce: String? = null
+    val pendingNonce: String? = null,
+    /**
+     * Counts sign-ins made on this screen. The login screen closes on this,
+     * not on [isAuthenticated]: that is already true when the user came to add
+     * a second account or to renew an expired session.
+     */
+    val completedLogins: Int = 0
 )
 
 class AuthViewModel(
@@ -86,6 +92,22 @@ class AuthViewModel(
         }
     }
 
+    fun deleteAccount(noteDao: com.example.notes.data.local.NoteDao, onDone: (Boolean) -> Unit) {
+        viewModelScope.launch {
+            val ok = repository.deleteActiveAccount(noteDao).isSuccess
+            if (ok) {
+                val active = repository.activeSession()
+                _state.value = _state.value.copy(
+                    savedAccounts = repository.allSessions(),
+                    activeEmail = active?.email,
+                    sessionEmail = active?.email,
+                    isAuthenticated = active != null
+                )
+            }
+            onDone(ok)
+        }
+    }
+
     fun removeAccount(email: String) {
         repository.removeAccount(email)
         val saved = repository.allSessions()
@@ -122,7 +144,7 @@ class AuthViewModel(
                 result.onSuccess { session ->
                     _state.value = _state.value.copy(
                         isGoogleLoading = false,
-                        isAuthenticated = true,
+                        isAuthenticated = true, completedLogins = _state.value.completedLogins + 1,
                         sessionEmail = session.email,
                         savedAccounts = repository.allSessions(),
                         activeEmail = session.email,
@@ -152,7 +174,7 @@ class AuthViewModel(
             result.onSuccess { session ->
                 _state.value = _state.value.copy(
                     isLoading = false,
-                    isAuthenticated = true,
+                    isAuthenticated = true, completedLogins = _state.value.completedLogins + 1,
                     sessionEmail = session.email,
                     savedAccounts = repository.allSessions(),
                     activeEmail = session.email
@@ -179,7 +201,7 @@ class AuthViewModel(
             result.onSuccess { session ->
                 _state.value = _state.value.copy(
                     isLoading = false,
-                    isAuthenticated = true,
+                    isAuthenticated = true, completedLogins = _state.value.completedLogins + 1,
                     sessionEmail = session.email,
                     savedAccounts = repository.allSessions(),
                     activeEmail = session.email

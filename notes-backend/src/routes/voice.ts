@@ -1,6 +1,7 @@
 import { Env } from '../types';
 import { base64ToUint8Array, errorResponse, jsonResponse } from '../utils';
 import { verifyAdminAccess } from '../admin_auth';
+import { checkRateLimit } from '../rate_limit';
 
 export const TOKENS_PER_SECOND = 10;
 export const DEFAULT_GOOGLE_VOICE_TOKENS = 6000; // 10 minutes
@@ -8,6 +9,11 @@ export const DEFAULT_RESET_PERIOD = 'monthly';
 export const DEFAULT_STT_PROVIDER = 'voicelab_with_fallback';
 const MAX_AUDIO_BYTES = 10 * 1024 * 1024;
 const MAX_AUDIO_SECONDS = 180;
+/** 32 kbit/s, what the app records in. */
+const UNKNOWN_LENGTH_BYTES_PER_MS = 4;
+/** 256 kbit/s, more than any speech recording needs. */
+const MAX_BYTES_PER_MS = 32;
+const TRANSCRIPTIONS_PER_MINUTE = 10;
 const TASHKENT_OFFSET_MS = 5 * 60 * 60 * 1000;
 
 export type VoiceResetPeriod = 'daily' | 'monthly' | 'lifetime';
@@ -598,6 +604,10 @@ export async function transcribeVoiceRoute(request: Request, userId: number, env
         );
     }
 
+    if (!(await checkRateLimit(env, `voice:${userId}`, TRANSCRIPTIONS_PER_MINUTE)).allowed) {
+        return errorResponse('Too many requests, try again in a minute', 429);
+    }
+
     let body: any;
     try {
         body = await request.json();
@@ -634,7 +644,11 @@ export async function transcribeVoiceRoute(request: Request, userId: number, env
     const claimedMs = typeof body.duration_ms === 'number' && Number.isFinite(body.duration_ms)
         ? Math.max(1000, Math.floor(body.duration_ms))
         : 1000;
-    const rawDurationMs = Math.max(claimedMs, mp4DurationMs(bytes) ?? 0);
+    // Formats without a readable length are charged by size, and so is an MP4
+    // whose header claims less than its bytes could possibly hold.
+    const statedMs = mp4DurationMs(bytes);
+    const bytesPerMs = statedMs === null ? UNKNOWN_LENGTH_BYTES_PER_MS : MAX_BYTES_PER_MS;
+    const rawDurationMs = Math.max(claimedMs, statedMs ?? 0, Math.floor(bytes.byteLength / bytesPerMs));
     if (rawDurationMs > (MAX_AUDIO_SECONDS + 5) * 1000) {
         return errorResponse(`Recording is longer than ${MAX_AUDIO_SECONDS} seconds`, 413);
     }

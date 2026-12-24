@@ -75,6 +75,13 @@ class NotesApplication : Application() {
         com.example.notes.work.BackgroundSyncWorker.schedule(this)
         com.example.notes.work.DailyReminderWorker.schedule(this)
 
+        // Alarms vanish when the app is force-stopped, so set them again.
+        applicationScope.launch {
+            runCatching {
+                com.example.notes.alarm.ReminderRescheduler.run(this@NotesApplication, database.noteDao())
+            }.onFailure { com.example.notes.util.Logger.w("NotesApplication", "reminder reschedule failed", it) }
+        }
+
         // V5.3 (BUG 8) — if the previous process queued a push but
         // was killed before draining it, fire one now. The version is
         // reset to 0 inside `coldStartFlushIfNeeded` regardless of
