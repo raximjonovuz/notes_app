@@ -8,6 +8,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import worker from '../src/index';
 import { generateToken } from '../src/auth';
 import { cleanupRateLimits } from '../src/rate_limit';
+import { newInstallFunnel } from '../src/routes/telemetry';
 import { resetVoiceSchemaFlagForTests, transcribeVoiceRoute } from '../src/routes/voice';
 import type { Env } from '../src/types';
 
@@ -170,4 +171,26 @@ it('old rate-limit rows, which hold IP addresses, are removed', async () => {
     d1.raw.prepare("INSERT INTO rate_limits (key, window_start, count) VALUES ('ip', ?, 1), ('ip', ?, 1)").run(minute, minute - 3000);
     await cleanupRateLimits(env);
     expect(d1.raw.prepare('SELECT COUNT(*) AS n FROM rate_limits').get().n).toBe(1);
+});
+
+it('new installs: counts first note and sign-in, once each, and skips old app versions', async () => {
+    const ping = (install: string, extra: object, token?: string) =>
+        worker.fetch(
+            new Request('https://n.test/telemetry/session', {
+                method: 'POST',
+                headers: token ? { Authorization: `Bearer ${token}` } : {},
+                body: JSON.stringify({ install_id: install, session_id: `${install}-s`, platform: 'android', duration_sec: 1, ...extra }),
+            }),
+            env,
+            {} as ExecutionContext
+        );
+    await ping('install-old', {});
+    await ping('install-a', { has_note: false });
+    await ping('install-b', { has_note: false });
+    await ping('install-b', { has_note: true });
+    const at = d1.raw.prepare("SELECT first_note_at AS t FROM install_milestones WHERE install_id = 'install-b'").get().t;
+    await ping('install-b', { has_note: true }, await generateToken(1, env));
+    await ping('install-b', { has_note: false });
+    expect(d1.raw.prepare("SELECT first_note_at AS t FROM install_milestones WHERE install_id = 'install-b'").get().t).toBe(at);
+    expect({ ...(await newInstallFunnel(env)) }).toEqual({ installs: 2, wrote_note: 1, signed_in: 1 });
 });

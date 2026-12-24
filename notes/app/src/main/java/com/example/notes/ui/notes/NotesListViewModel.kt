@@ -128,6 +128,7 @@ class NotesListViewModel(
         viewModelScope.launch {
             repository.noteCount.collect { count ->
                 _noteCount.value = count
+                if (count > 0) appContext?.let { com.example.notes.data.local.GuestStart.markHasNote(it) }
             }
         }
 

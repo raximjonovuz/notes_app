@@ -389,6 +389,7 @@ export async function deleteAccountRoute(userId: number, env: Env): Promise<Resp
     await env.DB.batch(
         [
             'DELETE FROM usage_sessions WHERE user_id = ?1 OR install_id IN (SELECT install_id FROM device_installs WHERE user_id = ?1)',
+            'DELETE FROM install_milestones WHERE install_id IN (SELECT install_id FROM device_installs WHERE user_id = ?1)',
             'DELETE FROM device_installs WHERE user_id = ?1',
             'DELETE FROM voice_usage_logs WHERE user_id = ?1',
             'DELETE FROM audios WHERE user_id = ?1',

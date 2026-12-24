@@ -238,7 +238,8 @@ object ApiClient {
         appVersion: String,
         locale: String,
         startedAt: Long,
-        durationSec: Long
+        durationSec: Long,
+        hasNote: Boolean
     ): Result<Unit> {
         val body = jsonObjectBody {
             put("install_id", installId)
@@ -250,6 +251,7 @@ object ApiClient {
             put("locale", locale)
             put("started_at", startedAt)
             put("duration_sec", durationSec)
+            put("has_note", hasNote)
         }
         return executePostUnit("/telemetry/session", body = body)
     }

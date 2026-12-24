@@ -132,7 +132,8 @@ object TelemetryManager {
                 appVersion = BuildConfig.VERSION_NAME,
                 locale = Locale.getDefault().toLanguageTag(),
                 startedAt = startedAt,
-                durationSec = durationSec
+                durationSec = durationSec,
+                hasNote = com.example.notes.data.local.GuestStart.hasNote(context)
             )
         } catch (_: Throwable) {
             // Silent ignore — telemetry must never interfere with offline usage

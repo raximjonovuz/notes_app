@@ -28,7 +28,8 @@
 - [ ] `versionCode` 15 dan katta bo'lsin (Play bir xil raqamni ikki marta qabul qilmaydi).
 - [ ] Avval server va web'ni joylash, keyin ilova. Eski ilova yangi server bilan ham ishlaydi.
       Yangi ilova eski server bilan: "Hisobni o'chirish" ishlamaydi, sessiya yangilanmaydi.
-- [ ] Yangi migratsiya yo'q.
+- [ ] Migratsiyani qo'lda ishlatish shart emas: `0009` dagi `install_milestones` jadvalini server o'zi yaratadi.
+- [ ] Data safety: "App interactions" belgilangan bo'lsin (birinchi qayd yozilgan-yozilmagani o'lchanadi, matni emas).
 - [ ] Play Console → App content → Data deletion: `https://notes.raximjonov.uz/delete-account.html`
 - [ ] Internal testing'da haqiqiy telefonda: Google bilan kirish, telefon + web'da bir qaydni tahrirlash,
       eslatma (telefonni o'chirib-yoqib), test hisobni o'chirish.

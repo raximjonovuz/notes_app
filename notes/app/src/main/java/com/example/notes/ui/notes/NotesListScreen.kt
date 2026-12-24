@@ -239,6 +239,9 @@ fun NotesListScreen(
         com.example.notes.data.local.AuthStore.getActive(context)?.email ?: ""
     }
     val isGuest = activeEmail.isBlank()
+    var signInOfferDismissed by remember { mutableStateOf(false) }
+    val offerSignIn = isGuest && !signInOfferDismissed && filter == NotesFilter.ALL &&
+        com.example.notes.data.local.GuestStart.shouldOfferSignIn(context, noteCount)
     val avatarLetter = activeEmail.take(1).uppercase().ifEmpty { "O" }
     var showAccountDialog by remember { mutableStateOf(false) }
 
@@ -747,6 +750,20 @@ fun NotesListScreen(
                             )
                         }
                     }
+                    if (offerSignIn && !isInitialLoading) {
+                        SignInOfferCard(
+                            onSignIn = onRequireSignIn,
+                            onLater = {
+                                com.example.notes.data.local.GuestStart.dismissSignInOffer(context, noteCount)
+                                signInOfferDismissed = true
+                            },
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .zIndex(1f)
+                                // Clear of the + button.
+                                .padding(start = 16.dp, end = 16.dp, bottom = 104.dp)
+                        )
+                    }
                     if (isInitialLoading) {
                         NotesListSkeleton()
                     } else if (notes.isEmpty()) {
@@ -754,6 +771,7 @@ fun NotesListScreen(
                             filter = filter,
                             searchQuery = searchQuery,
                             isTrash = filter == NotesFilter.TRASH,
+                            onSignIn = onRequireSignIn.takeIf { isGuest && filter == NotesFilter.ALL },
                             modifier = Modifier
                                 .fillMaxSize()
                                 .padding(32.dp)
@@ -1461,7 +1479,9 @@ private fun EmptyStateFor(
     filter: NotesFilter,
     searchQuery: String,
     isTrash: Boolean,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    /** Set for a guest: someone with a new phone needs a way to their notes. */
+    onSignIn: (() -> Unit)? = null
 ) {
     val s = appStrings()
     val hasQuery = searchQuery.isNotBlank()
@@ -1521,6 +1541,43 @@ private fun EmptyStateFor(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = androidx.compose.ui.text.style.TextAlign.Center
         )
+        if (onSignIn != null && !hasQuery) {
+            Spacer(Modifier.height(16.dp))
+            TextButton(onClick = onSignIn) { Text(s.haveAccountSignIn) }
+        }
+    }
+}
+
+/** Offered to a guest after the first note, see [com.example.notes.data.local.GuestStart]. */
+@Composable
+private fun SignInOfferCard(onSignIn: () -> Unit, onLater: () -> Unit, modifier: Modifier = Modifier) {
+    val s = appStrings()
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(24.dp),
+        color = MaterialTheme.colorScheme.primaryContainer,
+        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+        shadowElevation = 6.dp
+    ) {
+        Column(modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 18.dp, bottom = 12.dp)) {
+            Text(
+                text = s.signInOfferTitle,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(text = s.signInOfferBody, style = MaterialTheme.typography.bodyMedium)
+            Spacer(Modifier.height(12.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                TextButton(onClick = onLater) { Text(s.signInOfferLater) }
+                Spacer(Modifier.width(8.dp))
+                androidx.compose.material3.Button(onClick = onSignIn) { Text(s.signIn) }
+            }
+        }
     }
 }
 

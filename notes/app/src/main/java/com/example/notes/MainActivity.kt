@@ -34,6 +34,7 @@ import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.NoteAlt
 import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.Delete
@@ -283,6 +284,7 @@ private fun AppScreen(repository: NoteRepository, application: NotesApplication)
     val favoriteCount by repository.favoriteCount.collectAsStateWithLifecycle(initialValue = 0)
     val reminderCount by repository.reminderCount.collectAsStateWithLifecycle(initialValue = 0)
     val trashedCount by repository.trashedCount.collectAsStateWithLifecycle(initialValue = 0)
+    val userId by repository.userIdFlow.collectAsStateWithLifecycle()
     var showLogoutConfirmDialog by remember { mutableStateOf(false) }
     val s = appStrings()
 
@@ -424,7 +426,18 @@ private fun AppScreen(repository: NoteRepository, application: NotesApplication)
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp)
                     )
 
-                    NavigationDrawerItem(
+                    if (userId == 0) NavigationDrawerItem(
+                        icon = { Icon(Icons.Filled.Person, contentDescription = null) },
+                        label = { Text(s.signIn, style = MaterialTheme.typography.bodyMedium, fontWeight = androidx.compose.ui.text.font.FontWeight.Medium) },
+                        selected = false,
+                        shape = RoundedCornerShape(24.dp),
+                        colors = navItemColors,
+                        onClick = {
+                            scope.launch { drawerState.close() }
+                            navController.navigate(Routes.LOGIN)
+                        },
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp)
+                    ) else NavigationDrawerItem(
                         icon = { Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = null, tint = MaterialTheme.colorScheme.error) },
                         label = { Text(s.logOut, style = MaterialTheme.typography.bodyMedium, fontWeight = androidx.compose.ui.text.font.FontWeight.Medium, color = MaterialTheme.colorScheme.error) },
                         selected = false,
@@ -554,16 +567,13 @@ private fun AppNavHost(
         ) {
             SplashScreen(
                 onTimeout = {
-                    val hasActiveSession =
-                        com.example.notes.data.local.AuthStore.getActive(application) != null
                     val notifNoteId = (navController.context as? android.app.Activity)
                         ?.intent
                         ?.getLongExtra(com.example.notes.alarm.NoteAlarmScheduler.EXTRA_NOTE_ID, -1L)
                         ?: -1L
-                    // A guest who taps a reminder goes to the note, not to Login.
-                    val destination =
-                        if (hasActiveSession || notifNoteId > 0L) Routes.NOTES_LIST else Routes.LOGIN
-                    navController.navigate(destination) {
+                    // No sign-in wall: a new user starts as a guest and is offered
+                    // an account after the first note (GuestStart).
+                    navController.navigate(Routes.NOTES_LIST) {
                         popUpTo(Routes.SPLASH) { inclusive = true }
                     }
                     if (notifNoteId > 0L) {

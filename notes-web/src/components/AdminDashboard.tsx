@@ -799,6 +799,16 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onBackToApp }) =
                     sub={`Bugun ${summary.dau.guests} · Hafta ${summary.wau.guests} · Oy ${summary.mau.guests}`}
                     tip="Login qilmagan qurilmalar. Har bir loginsiz qurilma 1 kishi hisoblanadi."
                   />
+                  {summary.new_installs && (
+                    <MiniStat
+                      label="Yangi o'rnatishlar (30 kun)"
+                      icon={UserCheck}
+                      tone="emerald"
+                      value={`${summary.new_installs.installs} ta`}
+                      sub={`Qayd yozdi ${summary.new_installs.wrote_note} · Hisobga kirdi ${summary.new_installs.signed_in}`}
+                      tip="Oxirgi 30 kunda birinchi marta ochilgan ilovalar. Faqat buni o'lchaydigan yangi ilova versiyalari sanaladi."
+                    />
+                  )}
                   <MiniStat
                     label="Qurilmalar"
                     icon={Smartphone}

@@ -35,6 +35,13 @@ export async function ensureTelemetryTables(env: Env): Promise<void> {
                 total_duration_sec INTEGER NOT NULL DEFAULT 0
             )`
         ),
+        // An install has a row here once its app version reports milestones.
+        env.DB.prepare(
+            `CREATE TABLE IF NOT EXISTS install_milestones (
+                install_id TEXT PRIMARY KEY,
+                first_note_at INTEGER
+            )`
+        ),
         env.DB.prepare(
             `CREATE INDEX IF NOT EXISTS idx_device_installs_user ON device_installs(user_id)`
         ),
@@ -234,6 +241,17 @@ export async function recordSessionRoute(request: Request, env: Env): Promise<Re
             ),
     ]);
 
+    if (typeof body.has_note === 'boolean') {
+        await env.DB
+            .prepare(
+                `INSERT INTO install_milestones (install_id, first_note_at) VALUES (?, ?)
+                 ON CONFLICT(install_id) DO UPDATE SET first_note_at = excluded.first_note_at
+                 WHERE install_milestones.first_note_at IS NULL AND excluded.first_note_at IS NOT NULL`
+            )
+            .bind(installId, body.has_note ? now : null)
+            .run();
+    }
+
     return jsonResponse({
         ok: true,
         install_id: installId,
@@ -333,6 +351,26 @@ function periodSummary(st: ActivityStats) {
         anonymous: st.guests,
         active_users: st.accounts,
     };
+}
+
+/**
+ * First steps of people who installed in the last 30 days: how many wrote a
+ * note, and how many signed in. Installs of older app versions, which do not
+ * report notes, are left out instead of being counted as "wrote nothing".
+ */
+export async function newInstallFunnel(env: Env, now = Date.now()) {
+    const row = await env.DB
+        .prepare(
+            `SELECT COUNT(*) AS installs,
+                    COUNT(m.first_note_at) AS wrote_note,
+                    COUNT(d.user_id) AS signed_in
+             FROM install_milestones m
+             JOIN device_installs d ON d.install_id = m.install_id
+             WHERE d.first_seen_at >= ?`
+        )
+        .bind(now - 30 * 24 * 60 * 60 * 1000)
+        .first<{ installs: number; wrote_note: number; signed_in: number }>();
+    return row ?? { installs: 0, wrote_note: 0, signed_in: 0 };
 }
 
 /* ------------------------------------------------------------------ */
@@ -745,6 +783,7 @@ export async function adminDashboardRoute(request: Request, env: Env): Promise<R
             total_notes: notesSummaryRow?.cnt ?? 0,
             total_images: imagesSummaryRow?.cnt ?? 0,
             total_image_bytes: imagesSummaryRow?.total_bytes ?? 0,
+            new_installs: await newInstallFunnel(env),
         },
         daily_series: dailySeries,
         weekly_series: weeklySeries,
