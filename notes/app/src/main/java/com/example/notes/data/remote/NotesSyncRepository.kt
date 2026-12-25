@@ -613,13 +613,16 @@ class NotesSyncRepository(
     }
 
     /**
-     * Takes the pin and reminder of another device, except what the user
+     * Takes the pin, reminder and folder of another device, except what the user
      * changed here. A reminder already seen is not taken again: this phone may
      * have moved it to its next day since.
      */
     private fun NoteEntity.withServerPinAndReminder(server: NoteSyncDto): NoteEntity {
         var result = this
         if (server.is_pinned != null && !pinTouched) result = result.copy(isPinned = server.is_pinned != 0)
+        if (server.folder != null && !folderTouched) {
+            result = result.copy(folder = server.folder, isLocked = server.folder.isNotEmpty() && server.is_locked == 1)
+        }
         val key = server.reminderKey ?: return result
         if (reminderTouched || key == serverReminder) return result.copy(serverReminder = key)
         return result.copy(
@@ -783,7 +786,9 @@ class NotesSyncRepository(
                 reminderAt = null,
                 pinTouched = false,
                 reminderTouched = false,
-                serverReminder = ""
+                serverReminder = "",
+                // The folder stays: a copy of a locked note must be locked too.
+                folderTouched = local.folder.isNotEmpty()
             ),
             local.dirtyRevision
         )
@@ -795,11 +800,14 @@ class NotesSyncRepository(
             reminderAlertMode = local.reminderAlertMode,
             pinTouched = local.pinTouched,
             reminderTouched = local.reminderTouched,
-            serverReminder = local.serverReminder
+            serverReminder = local.serverReminder,
+            folder = local.folder,
+            isLocked = local.isLocked,
+            folderTouched = local.folderTouched
         ).withServerPinAndReminder(server)
         val id = noteDao.insertNote(
             original.copy(
-                dirtyRevision = if (original.pinTouched || original.reminderTouched) 2 else 1,
+                dirtyRevision = if (original.pinTouched || original.reminderTouched || original.folderTouched) 2 else 1,
                 lastSyncedRevision = 1,
                 baseTitle = server.title,
                 baseContent = server.content
@@ -1271,6 +1279,7 @@ class NotesSyncRepository(
                     ) {
                         noteDao.markPinAndReminderSent(note, response.reminderKey.orEmpty())
                     }
+                    if (note.folderTouched && response.folder != null) noteDao.markFolderSent(note)
                     // F-05 — drop the retry counter ONLY when the
                     // image actually made it to the server (i.e. the
                     // wire copy contains no `pending-image:` marker,
@@ -1356,7 +1365,9 @@ class NotesSyncRepository(
         is_pinned = if (!pinTouched) null else if (isPinned) 1 else 0,
         reminder_at = if (reminderTouched) reminderAt ?: 0L else null,
         reminder_repeat = reminderRepeat.takeIf { reminderTouched },
-        reminder_alert_mode = reminderAlertMode.takeIf { reminderTouched }
+        reminder_alert_mode = reminderAlertMode.takeIf { reminderTouched },
+        folder = folder.takeIf { folderTouched },
+        is_locked = if (!folderTouched) null else if (isLocked) 1 else 0
     )
 
     /**

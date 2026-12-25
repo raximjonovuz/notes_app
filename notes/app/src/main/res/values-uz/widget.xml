@@ -1,9 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="widget_description">Qaydlar va eslatmalaringiz bosh ekranda</string>
-    <string name="widget_sample_reminder">Bugun, 19:00</string>
-    <string name="widget_sample_title1">Uchrashuv</string>
-    <string name="widget_sample_text1">Hujjatlarni olish kerak</string>
-    <string name="widget_sample_title2">Bozorlik</string>
-    <string name="widget_sample_text2">☐ Non\n☐ Sut</string>
+    <string name="widget_description">Tanlangan bitta qayd bosh ekranda</string>
+    <string name="widget_sample_title">Bozorlik</string>
+    <string name="widget_sample_text">☐ Non\n☐ Sut\n☐ Olma</string>
 </resources>

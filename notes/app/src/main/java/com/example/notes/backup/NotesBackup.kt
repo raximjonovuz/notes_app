@@ -5,6 +5,7 @@ import android.net.Uri
 import com.example.notes.alarm.NoteAlarmScheduler
 import com.example.notes.alarm.ReminderLog
 import com.example.notes.data.local.NoteDao
+import com.example.notes.data.local.FolderStore
 import com.example.notes.data.local.NoteEntity
 import com.example.notes.data.local.mediaUri
 import com.example.notes.data.local.withMediaUris
@@ -81,7 +82,9 @@ object NotesBackup {
         val textSize: Int = 0,
         val reminderAt: Long? = null,
         val reminderRepeat: String = NoteAlarmScheduler.REPEAT_NONE,
-        val reminderAlertMode: String = NoteAlarmScheduler.ALERT_SOUND
+        val reminderAlertMode: String = NoteAlarmScheduler.ALERT_SOUND,
+        val folder: String = "",
+        val isLocked: Boolean = false
     )
 
     data class Written(val notes: Int, val missingMedia: Int)
@@ -121,7 +124,9 @@ object NotesBackup {
                 textSize = note.textSize,
                 reminderAt = note.reminderAt,
                 reminderRepeat = note.reminderRepeat,
-                reminderAlertMode = note.reminderAlertMode
+                reminderAlertMode = note.reminderAlertMode,
+                folder = note.folder,
+                isLocked = note.isLocked
             )
         }
 
@@ -340,7 +345,9 @@ object NotesBackup {
                 NoteAlarmScheduler.ALERT_ALARM
             } else {
                 NoteAlarmScheduler.ALERT_SOUND
-            }
+            },
+            folder = folder.trim().take(FolderStore.MAX_NAME),
+            isLocked = isLocked && folder.isNotBlank()
         )
     }
 

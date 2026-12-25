@@ -47,9 +47,15 @@ data class ActionStrings(
     val hiddenNotesTitle: String,
     val hiddenNotesBody: (Int) -> String,
     val widgetEmpty: String,
+    val widget: String,
     val widgetAdd: String,
     val widgetAddHint: String,
-    val backup: BackupStrings
+    val widgetChoose: String,
+    val widgetTapToChoose: String,
+    val widgetNoteGone: String,
+    val widgetPutNote: String,
+    val backup: BackupStrings,
+    val folders: FolderStrings
 )
 
 internal val ActionsUz = ActionStrings(
@@ -94,10 +100,16 @@ internal val ActionsUz = ActionStrings(
     notSignedInBody = "Avval Google hisobingiz bilan yozgan bo'lsangiz, kiring: hisobda saqlangan qaydlaringiz qaytadi. Hisobsiz ham yozaverishingiz mumkin, lekin qaydlar faqat shu telefonda turadi.",
     hiddenNotesTitle = "Qaydlaringiz o'chmagan",
     hiddenNotesBody = { "Hisobingizdan chiqqansiz, shuning uchun $it ta qayd ko'rinmayapti. Ularni ko'rish uchun avvalgi Google hisobingizga kiring." },
-    widgetEmpty = "Hali qayd yo'q.\nYozish uchun bosing",
+    widgetEmpty = "Hali qayd yo'q",
+    widget = "Vidjet",
     widgetAdd = "Vidjet qo'shish",
-    widgetAddHint = "Qaydlar va eslatmalar telefonning bosh ekranida",
-    backup = BackupUz
+    widgetAddHint = "Tanlangan qayd telefonning bosh ekranida turadi",
+    widgetChoose = "Vidjetda ko'rinadigan qaydni tanlang",
+    widgetTapToChoose = "Ko'rsatiladigan qaydni tanlash uchun bosing",
+    widgetNoteGone = "Bu qayd topilmadi.\nBoshqasini tanlash uchun bosing",
+    widgetPutNote = "Bosh ekranga qo'yish",
+    backup = BackupUz,
+    folders = FoldersUz
 )
 
 internal val ActionsRu = ActionStrings(
@@ -142,10 +154,16 @@ internal val ActionsRu = ActionStrings(
     notSignedInBody = "Если раньше вы писали заметки со своим аккаунтом Google, войдите: сохранённые в нём заметки вернутся. Можно писать и без аккаунта, но тогда заметки останутся только на этом телефоне.",
     hiddenNotesTitle = "Ваши заметки не удалены",
     hiddenNotesBody = { "Вы вышли из аккаунта, поэтому заметки не видны (скрыто: $it). Чтобы увидеть их, войдите в прежний аккаунт Google." },
-    widgetEmpty = "Заметок пока нет.\nНажмите, чтобы написать",
+    widgetEmpty = "Заметок пока нет",
+    widget = "Виджет",
     widgetAdd = "Добавить виджет",
-    widgetAddHint = "Заметки и напоминания на главном экране телефона",
-    backup = BackupRu
+    widgetAddHint = "Выбранная заметка на главном экране телефона",
+    widgetChoose = "Какую заметку показать в виджете?",
+    widgetTapToChoose = "Нажмите, чтобы выбрать заметку",
+    widgetNoteGone = "Заметка не найдена.\nНажмите, чтобы выбрать другую",
+    widgetPutNote = "На главный экран",
+    backup = BackupRu,
+    folders = FoldersRu
 )
 
 internal val ActionsEn = ActionStrings(
@@ -190,8 +208,14 @@ internal val ActionsEn = ActionStrings(
     notSignedInBody = "If you wrote notes with your Google account before, sign in and the notes saved there will come back. You can also write without an account, but then your notes stay only on this phone.",
     hiddenNotesTitle = "Your notes are not deleted",
     hiddenNotesBody = { "You are signed out, so some notes are not shown ($it hidden). Sign in to the Google account you used before to see them." },
-    widgetEmpty = "No notes yet.\nTap to write one",
+    widgetEmpty = "No notes yet",
+    widget = "Widget",
     widgetAdd = "Add a widget",
-    widgetAddHint = "Notes and reminders on your home screen",
-    backup = BackupEn
+    widgetAddHint = "A note you choose stays on your home screen",
+    widgetChoose = "Choose the note for the widget",
+    widgetTapToChoose = "Tap to choose a note",
+    widgetNoteGone = "This note was not found.\nTap to choose another",
+    widgetPutNote = "Put on home screen",
+    backup = BackupEn,
+    folders = FoldersEn
 )

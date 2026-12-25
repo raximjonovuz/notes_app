@@ -66,6 +66,7 @@ import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.StarBorder
+import androidx.compose.material.icons.filled.Widgets
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.ViewAgenda
 import androidx.compose.material.icons.outlined.PushPin
@@ -106,6 +107,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.CornerRadius
@@ -194,6 +196,9 @@ fun NotesListScreen(
     viewModel: NotesListViewModel,
     filter: NotesFilter,
     isDrawerOpen: Boolean = false,
+    /** For [NotesFilter.FOLDER]. */
+    folder: String = "",
+    onFolderGone: (newName: String?) -> Unit = {},
     onAddNote: () -> Unit,
     onAddChecklistNote: () -> Unit = onAddNote,
     onAddNoteWithImage: (String) -> Unit = { onAddNote() },
@@ -253,6 +258,7 @@ fun NotesListScreen(
     var isSelectionMode by remember { mutableStateOf(false) }
     var selectedIds by remember { mutableStateOf(setOf<Long>()) }
     var viewMode by remember { mutableStateOf(ViewMode.GRID) }
+    var showFolderPicker by remember { mutableStateOf(false) }
     var showSortViewSheet by remember { mutableStateOf(false) }
     var longPressedNoteId by remember { mutableStateOf<Long?>(null) }
     var searchTimeFilter by remember { mutableStateOf(SearchTimeFilter.ALL) }
@@ -342,6 +348,7 @@ fun NotesListScreen(
         NotesFilter.FAVORITES -> s.favorites
         NotesFilter.REMINDERS -> s.reminders.title
         NotesFilter.TRASH -> s.trash
+        NotesFilter.FOLDER -> folder
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
@@ -505,9 +512,12 @@ fun NotesListScreen(
                                     text = if (filter == NotesFilter.TRASH) s.searchInTrash
                                     else if (filter == NotesFilter.FAVORITES) s.searchInFavorites
                                     else if (filter == NotesFilter.REMINDERS) s.reminders.searchHint
+                                    else if (filter == NotesFilter.FOLDER) folder
                                     else s.searchYourNotes,
                                     style = MaterialTheme.typography.bodyLarge,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                             IconButton(onClick = {
@@ -518,7 +528,13 @@ fun NotesListScreen(
                                     contentDescription = appStrings().actions.switchLayout
                                 )
                             }
-                            IconButton(onClick = { showAccountDialog = true }) {
+                            if (filter == NotesFilter.FOLDER) {
+                                com.example.notes.ui.folders.FolderMenu(
+                                    folder = folder,
+                                    onChanged = viewModel::foldersChanged,
+                                    onGone = onFolderGone
+                                )
+                            } else IconButton(onClick = { showAccountDialog = true }) {
                                 Box(
                                     modifier = Modifier
                                         .size(32.dp)
@@ -583,16 +599,9 @@ fun NotesListScreen(
                     ) {
                         SelectionActionButton(
                             icon = Icons.AutoMirrored.Filled.DriveFileMove,
-                            label = s.moveAction,
+                            label = s.actions.folders.folder,
                             enabled = selectedIds.isNotEmpty(),
-                            onClick = {
-                                selectedIds.forEach { id ->
-                                    val note = notes.find { it.id == id }
-                                    if (note != null) viewModel.togglePin(note)
-                                }
-                                isSelectionMode = false
-                                selectedIds = emptySet()
-                            }
+                            onClick = { showFolderPicker = true }
                         )
                         SelectionActionButton(
                             icon = Icons.Filled.Star,
@@ -644,6 +653,23 @@ fun NotesListScreen(
                                 selectedIds = emptySet()
                             }
                         )
+                        // Some home screens do not take a widget from an app.
+                        if (filter != NotesFilter.TRASH &&
+                            remember { com.example.notes.widget.NotesWidget.canPin(context) }
+                        ) {
+                            SelectionActionButton(
+                                icon = Icons.Filled.Widgets,
+                                label = s.actions.widget,
+                                enabled = selectedIds.size == 1,
+                                onClick = {
+                                    selectedIds.singleOrNull()?.let {
+                                        com.example.notes.widget.NotesWidget.requestPin(context, it)
+                                    }
+                                    isSelectionMode = false
+                                    selectedIds = emptySet()
+                                }
+                            )
+                        }
                     }
                 }
             }
@@ -890,15 +916,31 @@ fun NotesListScreen(
     }
 
         if (!isSelectionMode && filter != NotesFilter.TRASH) {
+            var addMenuOpen by remember { mutableStateOf(false) }
+            if (addMenuOpen) {
+                androidx.activity.compose.BackHandler { addMenuOpen = false }
+                // A tap anywhere else closes the menu and does nothing more.
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .background(MaterialTheme.colorScheme.scrim.copy(alpha = 0.32f))
+                        .clickable(
+                            interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                            indication = null,
+                            onClick = { addMenuOpen = false }
+                        )
+                )
+            }
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
                     .navigationBarsPadding()
                     .padding(end = 16.dp, bottom = 16.dp)
             ) {
-                AddNoteBar(
-                    // Leaves room for the results while searching.
-                    showMore = !isSearchActive,
+                SpeedDialFab(
+                    isExpanded = addMenuOpen,
+                    onToggleExpand = { addMenuOpen = !addMenuOpen },
+                    onDismiss = { addMenuOpen = false },
                     onAddNote = onAddNote,
                     onAddChecklistNote = onAddChecklistNote,
                     onAddVoiceNote = { showVoiceInputSheet = true },
@@ -973,6 +1015,18 @@ fun NotesListScreen(
         } else {
             longPressedNoteId = null
         }
+    }
+
+    if (showFolderPicker) {
+        com.example.notes.ui.folders.FolderPickerDialog(
+            onDismiss = { showFolderPicker = false },
+            onPicked = {
+                viewModel.moveToFolder(selectedIds, it)
+                showFolderPicker = false
+                isSelectionMode = false
+                selectedIds = emptySet()
+            }
+        )
     }
 
     if (showSortViewSheet) {
@@ -1515,6 +1569,11 @@ private fun EmptyStateFor(
         filter == NotesFilter.REMINDERS -> Triple(
             s.reminders.emptyHeading,
             s.reminders.emptyBody,
+            EmptyIllustrationKind.NOTE
+        )
+        filter == NotesFilter.FOLDER -> Triple(
+            s.actions.folders.emptyTitle,
+            s.actions.folders.emptyText,
             EmptyIllustrationKind.NOTE
         )
         isTrash -> Triple(
@@ -2822,54 +2881,164 @@ private fun BottomSheetAction(
     }
 }
 
-/** + starts a text note at once; the other kinds of note have their own buttons beside it. */
+/** A tap starts a text note at once; holding + shows the other kinds of note. */
 @Composable
-private fun AddNoteBar(
-    showMore: Boolean,
+private fun SpeedDialFab(
+    isExpanded: Boolean,
+    onToggleExpand: () -> Unit,
+    onDismiss: () -> Unit,
     onAddNote: () -> Unit,
     onAddChecklistNote: () -> Unit,
     onAddVoiceNote: () -> Unit,
     onAddImageNote: () -> Unit
 ) {
-    val s = appStrings()
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
+
+    val fabRotation by androidx.compose.animation.core.animateFloatAsState(
+        targetValue = if (isExpanded) 45f else 0f,
+        animationSpec = androidx.compose.animation.core.spring(
+            dampingRatio = 0.75f,
+            stiffness = androidx.compose.animation.core.Spring.StiffnessLow
+        ),
+        label = "fab_rotation"
+    )
+
+    Column(
+        horizontalAlignment = Alignment.End,
+        verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        if (showMore) {
-            Surface(
-                shape = CircleShape,
-                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                shadowElevation = 6.dp
+        androidx.compose.animation.AnimatedVisibility(
+            visible = isExpanded,
+            enter = androidx.compose.animation.slideInVertically(
+                initialOffsetY = { it },
+                animationSpec = androidx.compose.animation.core.spring(
+                    dampingRatio = 0.8f,
+                    stiffness = androidx.compose.animation.core.Spring.StiffnessMediumLow
+                )
+            ) + androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(200)),
+            exit = androidx.compose.animation.slideOutVertically(
+                targetOffsetY = { it },
+                animationSpec = androidx.compose.animation.core.tween(200)
+            ) + androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(150))
+        ) {
+            val s = appStrings()
+            Column(
+                horizontalAlignment = Alignment.End,
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Row(modifier = Modifier.padding(horizontal = 6.dp)) {
-                    IconButton(onClick = onAddChecklistNote) {
-                        Icon(Icons.Filled.CheckBox, contentDescription = s.speedDialChecklist)
+                SpeedDialMenuItem(
+                    label = s.speedDialChecklist,
+                    icon = Icons.Filled.CheckBox,
+                    onClick = {
+                        onDismiss()
+                        onAddChecklistNote()
                     }
-                    IconButton(onClick = onAddImageNote) {
-                        Icon(Icons.Filled.Image, contentDescription = s.speedDialImage)
+                )
+                SpeedDialMenuItem(
+                    label = s.speedDialImage,
+                    icon = Icons.Filled.Image,
+                    onClick = {
+                        onDismiss()
+                        onAddImageNote()
                     }
-                    IconButton(onClick = onAddVoiceNote) {
-                        Icon(Icons.Filled.Mic, contentDescription = s.speedDialVoice)
+                )
+                SpeedDialMenuItem(
+                    label = s.speedDialVoice,
+                    icon = Icons.Filled.Mic,
+                    onClick = {
+                        onDismiss()
+                        onAddVoiceNote()
                     }
-                }
+                )
             }
         }
+
         Surface(
-            onClick = onAddNote,
             shape = RoundedCornerShape(16.dp),
             color = MaterialTheme.colorScheme.primaryContainer,
             contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
             shadowElevation = 6.dp,
             tonalElevation = 6.dp,
-            modifier = Modifier.size(56.dp)
+            modifier = Modifier
+                .size(56.dp)
+                .clip(RoundedCornerShape(16.dp))
+                .combinedClickable(
+                    onClick = {
+                        if (isExpanded) {
+                            onDismiss()
+                        } else {
+                            onAddNote()
+                        }
+                    },
+                    onLongClickLabel = appStrings().actions.moreOptions,
+                    onLongClick = {
+                        haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
+                        onToggleExpand()
+                    }
+                )
         ) {
             Box(contentAlignment = Alignment.Center) {
                 Icon(
                     imageVector = Icons.Filled.Add,
-                    contentDescription = s.actions.newNote,
-                    modifier = Modifier.size(28.dp)
+                    contentDescription = appStrings().actions.newNote,
+                    modifier = Modifier
+                        .size(28.dp)
+                        .rotate(fabRotation)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SpeedDialMenuItem(
+    label: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    onClick: () -> Unit
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.End,
+        modifier = Modifier
+            .clickable(
+                interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                indication = null,
+                onClick = onClick
+            )
+            .padding(end = 6.dp)
+    ) {
+        Surface(
+            shape = RoundedCornerShape(8.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            tonalElevation = 3.dp,
+            shadowElevation = 3.dp,
+            modifier = Modifier.padding(end = 12.dp)
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Medium,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+            )
+        }
+
+        Surface(
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.secondaryContainer,
+            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+            shadowElevation = 4.dp,
+            tonalElevation = 4.dp,
+            modifier = Modifier
+                .size(44.dp)
+                .clip(CircleShape)
+                .clickable(onClick = onClick)
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = label,
+                    modifier = Modifier.size(22.dp)
                 )
             }
         }

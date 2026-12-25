@@ -15,13 +15,14 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.launch
 
 private val httpUrlRegex = Regex("""https?://[^\s"\'|<>]+""")
 
 enum class NotesFilter {
-    ALL, FAVORITES, REMINDERS, TRASH
+    ALL, FAVORITES, REMINDERS, TRASH, FOLDER
 }
 
 /**
@@ -57,6 +58,8 @@ class NotesListViewModel(
     private val _filter = MutableStateFlow(NotesFilter.ALL)
     val filter: StateFlow<NotesFilter> = _filter.asStateFlow()
 
+    private val _folder = MutableStateFlow("")
+
     private val _sort = MutableStateFlow(NotesSort.UPDATED_DESC)
     val sort: StateFlow<NotesSort> = _sort.asStateFlow()
 
@@ -80,7 +83,7 @@ class NotesListViewModel(
         )
         // Observe notes (filter + search + sort)
         viewModelScope.launch {
-            _filter.flatMapLatest { currentFilter ->
+            combine(_filter, _folder, ::Pair).flatMapLatest { (currentFilter, folder) ->
                 _searchQuery.flatMapLatest { query ->
                     _sort.flatMapLatest { currentSort ->
                         val base = when (currentFilter) {
@@ -96,6 +99,7 @@ class NotesListViewModel(
                                 if (query.isBlank()) repository.reminderNotes
                                 else repository.searchReminderNotes(query)
                             }
+                            NotesFilter.FOLDER -> repository.folderNotes(folder, query)
                             NotesFilter.TRASH -> {
                                 if (query.isBlank()) repository.trashedNotes
                                 else repository.searchTrashedNotes(query)
@@ -140,8 +144,24 @@ class NotesListViewModel(
     /** Notes on this phone that only show after signing in. */
     suspend fun accountNoteCount(): Int = repository.countAccountNotes()
 
-    fun setFilter(filter: NotesFilter) {
+    fun setFilter(filter: NotesFilter, folder: String = "") {
+        if (filter == _filter.value && folder == _folder.value) return
+        // The old list must not be seen in the new screen: it may be a locked one.
+        if (filter == NotesFilter.FOLDER || _filter.value == NotesFilter.FOLDER) _notes.value = emptyList()
+        _folder.value = folder
         _filter.value = filter
+    }
+
+    fun moveToFolder(noteIds: Set<Long>, folder: String) {
+        viewModelScope.launch {
+            repository.moveToFolder(noteIds, folder)
+            pushSilentlyDebounced()
+        }
+    }
+
+    /** Folders were renamed, locked or deleted. */
+    fun foldersChanged() {
+        pushSilentlyDebounced()
     }
 
     fun setSort(sort: NotesSort) {

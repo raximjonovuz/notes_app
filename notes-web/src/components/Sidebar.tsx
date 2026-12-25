@@ -1,5 +1,5 @@
 import React from 'react';
-import { StickyNote, Star, Trash2 } from 'lucide-react';
+import { StickyNote, Star, Trash2, Lock } from 'lucide-react';
 import { useNotes } from '../context/NotesContext';
 import type { NotesFilter } from '../context/NotesContext';
 import { useLanguage } from '../context/LanguageContext';
@@ -10,7 +10,7 @@ interface SidebarProps {
 }
 
 export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onCloseMobile }) => {
-  const { activeFilter, setActiveFilter, notes } = useNotes();
+  const { activeFilter, setActiveFilter, notes, lockedCount } = useNotes();
   const { t } = useLanguage();
 
   const activeNotesCount = notes.filter((n) => n.is_trashed !== 1).length;
@@ -99,6 +99,12 @@ export const Sidebar: React.FC<SidebarProps> = ({ isOpen, onCloseMobile }) => {
               </button>
             );
           })}
+          {isOpen && lockedCount > 0 && (
+            <p className="flex items-start gap-3 px-6 py-3 text-xs text-[#5f6368] dark:text-[#9aa0a6]">
+              <Lock className="w-4 h-4 shrink-0" />
+              <span>{t.lockedNotes.replace('{n}', String(lockedCount))}</span>
+            </p>
+          )}
         </div>
 
         {/* Footer developer signature */}

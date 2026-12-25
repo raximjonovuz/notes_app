@@ -144,6 +144,41 @@ describe('pin and reminder', () => {
     });
 });
 
+describe('folder and lock', () => {
+    const read = async () => {
+        const { folder, is_locked } = (await call('GET', `/notes/${NOTE}`, 1)).body.note;
+        return [folder, is_locked];
+    };
+
+    it('are unknown until an app sends them, then survive saves that do not mention them', async () => {
+        await save('v1');
+        expect(await read()).toEqual([null, null]);
+        await save('v2', { folder: ' Shaxsiy ', is_locked: 1 });
+        expect(await read()).toEqual(['Shaxsiy', 1]);
+        await save('v3');
+        await save('v4', { folder: null, is_locked: null });
+        // The lock alone says nothing: the two travel together.
+        await save('v5', { is_locked: 0 });
+        expect(await read()).toEqual(['Shaxsiy', 1]);
+        for (const path of ['/notes', '/notes?since=0']) {
+            expect((await call('GET', path, 1)).body.notes[0]).toMatchObject({ folder: 'Shaxsiy', is_locked: 1 });
+        }
+    });
+
+    it('a note can be taken out; without a folder there is no lock', async () => {
+        await save('v1', { folder: 'Ish', is_locked: 1 });
+        await save('v2', { folder: '', is_locked: 1 });
+        expect(await read()).toEqual(['', 0]);
+    });
+
+    it('a long name is cut and does not stop the save; a deleted note keeps no folder', async () => {
+        await save('v1', { folder: 'a'.repeat(200), is_locked: 0 });
+        expect((await read())[0]).toBe('a'.repeat(60));
+        await call('DELETE', `/notes/${NOTE}`, 1);
+        expect(d1.raw.prepare('SELECT folder AS f FROM notes').get().f).toBe(null);
+    });
+});
+
 describe('session', () => {
     it('refresh returns a working token; an invalid one is refused', async () => {
         const res = await call('POST', '/auth/refresh', 1);

@@ -24,7 +24,7 @@ class NoteReminderReceiver : BroadcastReceiver() {
                 val note = dao.getNoteById(noteId) ?: return@launch
                 if (!note.isLive || note.isTrashed) return@launch
 
-                val shown = NoteNotificationHelper.showNoteReminder(context, note)
+                val shown = NoteNotificationHelper.showNoteReminder(context, note, dao.isNoteLocked(note.id))
 
                 if (!isSnooze) {
                     if (shown) note.reminderAt?.let { ReminderLog.markShown(context, noteId, it) }

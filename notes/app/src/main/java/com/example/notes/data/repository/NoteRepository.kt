@@ -2,10 +2,14 @@ package com.example.notes.data.repository
 
 import android.content.Context
 import com.example.notes.data.local.AuthStore
+import com.example.notes.data.local.FolderStore
 import com.example.notes.data.local.NoteDao
+import com.example.notes.data.local.NoteFolder
 import com.example.notes.alarm.ReminderRescheduler
 import com.example.notes.data.local.NoteEntity
 import com.example.notes.data.local.replaceMediaUris
+import com.example.notes.ui.i18n.LanguageManager
+import com.example.notes.util.FolderLock
 import com.example.notes.util.Logger
 import com.example.notes.util.NoteSearch
 import kotlinx.coroutines.CoroutineScope
@@ -15,6 +19,8 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
@@ -49,6 +55,7 @@ class NoteRepository(
         Logger.d("NoteRepo", "refreshActiveUser: was=$wasId now=$newId")
         if (wasId != newId) {
             _userIdFlow.value = newId
+            FolderLock.lock()
         }
         ioScope.launch {
             // Runs on every start while signed in, not only at the moment of
@@ -56,6 +63,7 @@ class NoteRepository(
             // would stay hidden for good.
             if (newId != 0) {
                 try {
+                    FolderStore.moveGuestTo(context, newId)
                     val migrated = noteDao.migrateAnonymousNotesToUser(newId)
                     if (migrated > 0) {
                         Logger.d("NoteRepo", "migrated $migrated anonymous note(s) to userId=$newId")
@@ -96,12 +104,102 @@ class NoteRepository(
         userIdFlow.flatMapLatest { noteDao.getFavoriteNotes(it) }.matching(query)
 
     val trashedNotes: Flow<List<NoteEntity>> =
-        userIdFlow.flatMapLatest { noteDao.getTrashedNotes(it) }
+        userIdFlow.flatMapLatest { userId ->
+            combine(noteDao.getTrashedNotes(userId), noteDao.getFolders(userId)) { trashed, folders ->
+                val locked = folders.filter { it.locked }.map { it.name }.toSet()
+                trashed.map { if (it.folder in locked) it.withoutText() else it }
+            }
+        }
+
+    /** For lists: a locked note can be restored or deleted without showing what is in it. */
+    private fun NoteEntity.withoutText() = copy(
+        title = LanguageManager.currentStrings(context).actions.folders.lockedNote,
+        content = "",
+        imageUris = "",
+        backgroundColor = 0,
+        backgroundColorKey = "default"
+    )
+
     val trashedCount: Flow<Int> =
         userIdFlow.flatMapLatest { noteDao.getTrashedCount(it) }
 
     fun searchTrashedNotes(query: String): Flow<List<NoteEntity>> =
-        userIdFlow.flatMapLatest { noteDao.getTrashedNotes(it) }.matching(query)
+        trashedNotes.matching(query)
+
+    /** All folders by name, with the empty ones made on this phone. */
+    val folders: Flow<List<NoteFolder>> = userIdFlow.flatMapLatest { userId ->
+        combine(noteDao.getFolders(userId), FolderStore.changes) { used, _ ->
+            val names = used.map { it.name }.toSet()
+            val empty = FolderStore.all(context, userId).filterKeys { it !in names }
+                .map { (name, locked) -> NoteFolder(name, 0, locked) }
+            (used + empty).sortedBy { it.name.lowercase() }
+        }
+    }
+
+    fun folderNotes(folder: String, query: String = ""): Flow<List<NoteEntity>> {
+        val all = userIdFlow.flatMapLatest { noteDao.getFolderNotes(it, folder) }
+        return if (query.isBlank()) all else all.matching(query)
+    }
+
+    fun observeLocked(noteId: Long): Flow<Boolean> = noteDao.observeLocked(noteId)
+
+    fun folderLocked(folder: String): Flow<Boolean> =
+        folders.map { all -> all.any { it.name == folder && it.locked } }
+
+    suspend fun isNoteLocked(noteId: Long): Boolean = noteDao.isNoteLocked(noteId)
+
+    suspend fun isFolderLocked(folder: String): Boolean = findFolder(folder)?.locked == true
+
+    private suspend fun findFolder(name: String) = folders.first().firstOrNull { it.name.equals(name, ignoreCase = true) }
+
+    /** Returns the folder's name, that of an existing one if it differs only in letter case; null if empty. */
+    suspend fun createFolder(name: String): String? {
+        val clean = name.trim().take(FolderStore.MAX_NAME).trim().ifEmpty { return null }
+        findFolder(clean)?.let { return it.name }
+        FolderStore.put(context, activeUserId(), clean, locked = false)
+        return clean
+    }
+
+    /** False when the name is empty or taken. */
+    suspend fun renameFolder(from: String, to: String): Boolean {
+        val clean = to.trim().take(FolderStore.MAX_NAME).trim()
+        if (clean == from) return true
+        if (clean.isEmpty() || findFolder(clean)?.takeIf { it.name != from } != null) return false
+        val locked = isFolderLocked(from)
+        val userId = activeUserId()
+        FolderStore.put(context, userId, clean, locked)
+        noteDao.setFolder(noteDao.getFolderNoteIds(userId, from), clean, locked)
+        FolderStore.remove(context, userId, from)
+        return true
+    }
+
+    suspend fun setFolderLocked(folder: String, locked: Boolean) {
+        val userId = activeUserId()
+        FolderStore.put(context, userId, folder, locked)
+        val ids = noteDao.getFolderNoteIds(userId, folder)
+        noteDao.setFolder(ids, folder, locked)
+        if (locked) hideNotifications(ids)
+    }
+
+    /** A reminder shown before the note was locked has its text. */
+    private fun hideNotifications(noteIds: Collection<Long>) =
+        noteIds.forEach { com.example.notes.notification.NoteNotificationHelper.cancelNotification(context, it) }
+
+    /** The notes stay, in no folder. */
+    suspend fun deleteFolder(folder: String) {
+        val userId = activeUserId()
+        noteDao.setFolder(noteDao.getFolderNoteIds(userId, folder), "", false)
+        FolderStore.remove(context, userId, folder)
+    }
+
+    /** [folder] empty: out of any folder. */
+    suspend fun moveToFolder(noteIds: Collection<Long>, folder: String) {
+        val locked = folder.isNotEmpty() && isFolderLocked(folder)
+        // Kept when its last note leaves.
+        if (folder.isNotEmpty()) FolderStore.put(context, activeUserId(), folder, locked)
+        noteDao.setFolder(noteIds, folder, locked)
+        if (locked) hideNotifications(noteIds)
+    }
 
     val reminderNotes: Flow<List<NoteEntity>> =
         userIdFlow.flatMapLatest { noteDao.getReminderNotes(it) }
@@ -231,10 +329,11 @@ class NoteRepository(
      * trashed so other devices' trash views pick it up.
      */
     suspend fun moveToTrash(note: NoteEntity) = bumpDirtyMeta(
-        note.copy(isTrashed = true, deletedAt = null)
+        (noteDao.getNoteById(note.id) ?: note).copy(isTrashed = true, deletedAt = null)
     )
 
     suspend fun restoreFromTrash(note: NoteEntity) = bumpDirtyMeta(
-        note.copy(isTrashed = false, deletedAt = null)
+        // Read again: the list has a locked note without its text.
+        (noteDao.getNoteById(note.id) ?: note).copy(isTrashed = false, deletedAt = null)
     )
 }

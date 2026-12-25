@@ -114,4 +114,24 @@ class NoteEditSaveTest {
         until { row().title == "new title" }
         assertEquals(null, row().reminderAt)
     }
+
+    @Test
+    fun `a note written in a locked folder is locked from the first save`() = runBlocking {
+        val context: Context = ApplicationProvider.getApplicationContext()
+        notes.createFolder("Sir")
+        notes.setFolderLocked("Sir", true)
+        val fresh = NoteEditViewModel(notes, NotesSyncRepository(db.noteDao(), context, pushScope = scope), scope, context)
+        fresh.loadNote(null)
+        fresh.startFolder = "Sir"
+        fresh.onTitleChange("maxfiy")
+        until { fresh.state.value.id > 0 }
+        val saved = db.noteDao().getNoteById(fresh.state.value.id)!!
+        assertEquals("Sir" to true, saved.folder to saved.isLocked)
+        // Typing on does not take it out of the folder.
+        fresh.onTitleChange("maxfiy 2")
+        until { db.noteDao().getNoteById(saved.id)!!.title == "maxfiy 2" }
+        assertTrue(db.noteDao().getNoteById(saved.id)!!.isLocked)
+        fresh.moveToFolder("")
+        until { db.noteDao().getNoteById(saved.id)!!.folder.isEmpty() }
+    }
 }

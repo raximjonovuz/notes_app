@@ -97,7 +97,13 @@ data class NoteEntity(
     // itself is not a change. `serverReminder` is the last value seen there.
     @ColumnInfo(defaultValue = "0") val pinTouched: Boolean = false,
     @ColumnInfo(defaultValue = "0") val reminderTouched: Boolean = false,
-    @ColumnInfo(defaultValue = "") val serverReminder: String = ""
+    @ColumnInfo(defaultValue = "") val serverReminder: String = "",
+
+    // Empty: in no folder. `isLocked` is a property of the whole folder, kept in
+    // each of its notes so that it is synced with them; see NoteDao.LOCKED.
+    @ColumnInfo(defaultValue = "") val folder: String = "",
+    @ColumnInfo(defaultValue = "0") val isLocked: Boolean = false,
+    @ColumnInfo(defaultValue = "0") val folderTouched: Boolean = false
 ) {
     /** True for non-deleted rows; used in every read query. */
     val isLive: Boolean get() = deletedAt == null
@@ -105,7 +111,7 @@ data class NoteEntity(
     fun hasSameReminder(other: NoteEntity): Boolean = reminderAt == other.reminderAt &&
         (reminderAt == null || (reminderRepeat == other.reminderRepeat && reminderAlertMode == other.reminderAlertMode))
 
-    /** For a row the server will see as a brand-new note: it knows no pin or reminder of it. */
+    /** For a row the server will see as a brand-new note: it knows no pin, reminder or folder of it. */
     fun withUnsentPinAndReminder(): NoteEntity =
-        copy(pinTouched = isPinned, reminderTouched = reminderAt != null, serverReminder = "")
+        copy(pinTouched = isPinned, reminderTouched = reminderAt != null, serverReminder = "", folderTouched = folder.isNotEmpty())
 }

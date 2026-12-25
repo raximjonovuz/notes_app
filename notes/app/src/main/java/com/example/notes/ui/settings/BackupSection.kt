@@ -29,6 +29,8 @@ internal fun BackupSection(rows: @Composable (working: Boolean, onSave: () -> Un
     val restore = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) BackupManager.restore(app, uri)
     }
+    val folders by app.repository.folders.collectAsStateWithLifecycle(initialValue = emptyList())
+    val unlock = com.example.notes.ui.folders.rememberUnlock()
     // A phone without the system file screen throws instead of opening it.
     fun openOrFail(open: () -> Unit) = runCatching(open).onFailure {
         android.widget.Toast.makeText(context, app.genericError(), android.widget.Toast.LENGTH_LONG).show()
@@ -36,7 +38,11 @@ internal fun BackupSection(rows: @Composable (working: Boolean, onSave: () -> Un
 
     rows(
         state == State.Working,
-        { openOrFail { save.launch(BackupManager.suggestFileName()) } },
+        {
+            val start = { openOrFail { save.launch(BackupManager.suggestFileName()) }; Unit }
+            // The file has the locked notes too, as plain text.
+            if (folders.any { it.locked }) unlock(start) else start()
+        },
         // Messengers and cloud drives often forget the zip type of a file.
         { openOrFail { restore.launch(arrayOf("*/*")) } }
     )

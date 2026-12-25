@@ -166,7 +166,10 @@ async function sendNote(note: Note, textChanged: boolean): Promise<SaveResult> {
       } else if (!textChanged) {
         mine = { ...mine, title: server.title, content: server.content };
       } else if (server.title !== mine.title || server.content !== mine.content) {
-        copy = await postNote({ ...server, id: crypto.randomUUID() }, { base_change_id: 0 });
+        copy = await postNote(
+          { ...server, id: crypto.randomUUID() },
+          { base_change_id: 0, folder: server.folder, is_locked: server.is_locked }
+        );
       }
     }
   }

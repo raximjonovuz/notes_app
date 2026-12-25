@@ -534,7 +534,11 @@ fun SettingsScreen(
                         icon = Icons.Filled.Widgets,
                         title = s.actions.widgetAdd,
                         subtitle = s.actions.widgetAddHint,
-                        onClick = { com.example.notes.widget.NotesWidget.requestPin(context) }
+                        onClick = {
+                            context.startActivity(
+                                Intent(context, com.example.notes.widget.WidgetNoteActivity::class.java)
+                            )
+                        }
                     )
                 }
             }

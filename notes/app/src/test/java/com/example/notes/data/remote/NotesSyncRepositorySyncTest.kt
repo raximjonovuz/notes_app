@@ -1057,6 +1057,11 @@ class NotesSyncRepositorySyncTest {
      * here so the two suites can evolve independently.
      */
     private class FakeNoteDao : NoteDao {
+        override fun getFolders(userId: Int) = kotlinx.coroutines.flow.flowOf(emptyList<com.example.notes.data.local.NoteFolder>())
+        override fun getFolderNotes(userId: Int, folder: String) = kotlinx.coroutines.flow.flowOf(emptyList<com.example.notes.data.local.NoteEntity>())
+        override suspend fun getFolderNoteIds(userId: Int, folder: String) = emptyList<Long>()
+        override fun observeLocked(id: Long) = kotlinx.coroutines.flow.flowOf(false)
+        override suspend fun isNoteLocked(id: Long) = false
         override suspend fun countAccountNotes(): Int = 0
         private val nextId = AtomicLong(1L)
         private val rows = mutableListOf<NoteEntity>()

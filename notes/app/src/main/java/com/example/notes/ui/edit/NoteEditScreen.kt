@@ -50,6 +50,8 @@ import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.Widgets
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.FormatAlignCenter
 import androidx.compose.material.icons.filled.FormatBold
@@ -256,6 +258,7 @@ fun NoteEditScreen(
     var textColorPickerVisible by remember { mutableStateOf(false) }
     var fullScreenImageUri by remember { mutableStateOf<String?>(null) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
+    var folderPickerVisible by remember { mutableStateOf(false) }
     var noteDetailsVisible by remember { mutableStateOf(false) }
     var insertFormatVisible by remember { mutableStateOf(false) }
     var reminderSheetVisible by remember { mutableStateOf(false) }
@@ -291,6 +294,16 @@ fun NoteEditScreen(
         onDispose {
             com.example.notes.ui.voice.AudioPlayerManager.stop()
         }
+    }
+
+    if (folderPickerVisible) {
+        com.example.notes.ui.folders.FolderPickerDialog(
+            onDismiss = { folderPickerVisible = false },
+            onPicked = {
+                folderPickerVisible = false
+                viewModel.moveToFolder(it)
+            }
+        )
     }
 
     // For a brand new note, seed an empty TextBlock so the content editor
@@ -815,6 +828,64 @@ fun NoteEditScreen(
                                     menuExpanded = false
                                     shareNote(context, state.title, state.content)
                                 }
+                            )
+                            if (state.id > 0L && remember { com.example.notes.widget.NotesWidget.canPin(context) }) {
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = s.actions.widgetPutNote,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.Medium
+                                        )
+                                    },
+                                    leadingIcon = {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(32.dp)
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .background(MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f)),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.Widgets,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    },
+                                    onClick = {
+                                        menuExpanded = false
+                                        viewModel.saveNow()
+                                        com.example.notes.widget.NotesWidget.requestPin(context, state.id)
+                                    }
+                                )
+                            }
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = s.actions.folders.moveTo,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                },
+                                leadingIcon = {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(32.dp)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Folder,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                },
+                                onClick = { menuExpanded = false; folderPickerVisible = true }
                             )
                             HorizontalDivider(
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),

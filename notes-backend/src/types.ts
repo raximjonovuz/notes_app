@@ -37,6 +37,9 @@ export interface Note {
     reminder_at: number | null;
     reminder_repeat: string | null;
     reminder_alert_mode: string | null;
+    /** Empty: in no folder. Null until an app that knows folders has sent it. */
+    folder: string | null;
+    is_locked: number | null;
 }
 
 export interface Image {

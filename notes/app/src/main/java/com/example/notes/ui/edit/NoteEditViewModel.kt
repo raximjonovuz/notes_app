@@ -308,6 +308,21 @@ class NoteEditViewModel(
     private var pendingSaveJob: Job? = null
     private val ioScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
+    /** The folder a new note is written in. */
+    var startFolder: String = ""
+
+    fun moveToFolder(folder: String) {
+        applicationScope.launch {
+            performSaveLocked()
+            startFolder = folder
+            val id = _state.value.id
+            if (id != 0L) {
+                repository.moveToFolder(listOf(id), folder)
+                syncRepository.pushLocalChangesDebounced()
+            }
+        }
+    }
+
     fun loadNote(noteId: Long?) {
         if (isInitialized) return
 
@@ -1454,7 +1469,9 @@ class NoteEditViewModel(
                         isPinned = current.isPinned,
                         reminderAt = current.reminderAt,
                         reminderRepeat = current.reminderRepeat,
-                        reminderAlertMode = current.reminderAlertMode
+                        reminderAlertMode = current.reminderAlertMode,
+                        folder = startFolder,
+                        isLocked = startFolder.isNotEmpty() && repository.isFolderLocked(startFolder)
                     )
                     val id = repository.insertNote(toInsert)
                     Logger.d(

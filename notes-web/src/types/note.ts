@@ -70,6 +70,8 @@ export interface Note {
   is_trashed: number;  // 0 or 1
   background_color: number;
   background_color_key?: string;
+  folder?: string | null;
+  is_locked?: number | null;
   // Local flags
   isPinned?: boolean;
 }

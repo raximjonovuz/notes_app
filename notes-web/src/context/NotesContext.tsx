@@ -31,6 +31,8 @@ interface NotesContextType {
   isSyncing: boolean;
   lastSyncTime: Date | null;
   syncError: string | null;
+  /** Notes in locked folders; only the app can open them. */
+  lockedCount: number;
   addNote: (data: {
     title: string;
     content: string;
@@ -49,6 +51,12 @@ interface NotesContextType {
 }
 
 const NotesContext = createContext<NotesContextType | undefined>(undefined);
+
+/** One locked note locks its whole folder, as in the app. */
+function withoutLocked(notes: Note[]): Note[] {
+  const locked = new Set(notes.filter((n) => n.folder && n.is_locked).map((n) => n.folder));
+  return locked.size === 0 ? notes : notes.filter((n) => !n.folder || !locked.has(n.folder));
+}
 
 function generateUUID(): string {
   if (typeof crypto !== 'undefined' && crypto.randomUUID) {
@@ -79,6 +87,7 @@ export const NotesProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [isSyncing, setIsSyncing] = useState<boolean>(false);
   const [lastSyncTime, setLastSyncTime] = useState<Date | null>(null);
   const [syncError, setSyncError] = useState<string | null>(null);
+  const [lockedCount, setLockedCount] = useState(0);
   const [pinnedIds, setPinnedState] = useState<Set<string>>(getPinnedIds);
 
   // Always the latest notes, also between a change and the next render. State
@@ -112,6 +121,7 @@ export const NotesProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         next = next.map((n) => (n.id === note.id ? merged : n));
       }
       if (copy) next = [{ ...copy, isPinned: false }, ...next];
+      next = withoutLocked(next);
       commit(next);
     },
     [commit]
@@ -190,7 +200,9 @@ export const NotesProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       // Anything typed while this sync was running is newer than its result.
       for (const { textChanged: _, ...note } of Object.values(getUnsyncedNotes())) byId.set(note.id, note);
 
-      const merged = [...byId.values()].map((n) => ({
+      const open = withoutLocked([...byId.values()]);
+      setLockedCount([...byId.values()].filter((n) => n.is_trashed !== 1).length - open.filter((n) => n.is_trashed !== 1).length);
+      const merged = open.map((n) => ({
         ...n,
         isPinned: pins.has(n.id),
       }));
@@ -418,6 +430,7 @@ export const NotesProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         isSyncing,
         lastSyncTime,
         syncError,
+        lockedCount,
         addNote,
         editNote,
         trashNote,

@@ -277,7 +277,7 @@ class PinReminderSyncTest {
             old.version = 13
         }
         val upgraded = Room.databaseBuilder(context, NoteDatabase::class.java, name)
-            .addMigrations(NoteDatabase.MIGRATION_13_14).allowMainThreadQueries().build()
+            .addMigrations(NoteDatabase.MIGRATION_13_14, NoteDatabase.MIGRATION_14_15).allowMainThreadQueries().build()
         try {
             val dirty = runBlocking { upgraded.noteDao().getDirtyNotes(3) }.associateBy { it.id }
             assertEquals(setOf(1L, 2L), dirty.keys)
@@ -288,5 +288,38 @@ class PinReminderSyncTest {
             upgraded.close()
             context.deleteDatabase(name)
         }
+    }
+
+    @Test
+    fun `folder and lock go to the other phone and come from it`() {
+        otherPhone("folder" to "Sir", "is_locked" to 1)
+        syncNow()
+        assertEquals("Sir" to true, local().folder to local().isLocked)
+        assertEquals("nothing to send back", 0, runBlocking { db.noteDao().countDirtyNotes(3) })
+
+        runBlocking { notes.moveToFolder(listOf(local().id), "") }
+        syncNow()
+        assertEquals("" to "0", onServer("folder") to onServer("is_locked"))
+        assertFalse(local().folderTouched)
+
+        // An edit alone does not mention the folder, so the other phone's change stays.
+        otherPhone("folder" to "Sir", "is_locked" to 1)
+        edit { it.copy(title = "yangi") }
+        syncNow()
+        assertEquals("Sir", onServer("folder"))
+        assertTrue(local().isLocked)
+    }
+
+    @Test
+    fun `both copies of a conflict stay locked`() {
+        otherPhone("folder" to "Sir", "is_locked" to 1)
+        syncNow()
+        edit { it.copy(title = "meniki", content = "shu telefonda") }
+        otherPhone("title" to "ularniki", "content" to "boshqa telefonda")
+        syncNow()
+        val all = runBlocking { db.noteDao().getAllNotesSnapshot(3) }
+        assertEquals(2, all.size)
+        assertTrue(all.all { it.isLocked && it.folder == "Sir" })
+        assertEquals("Sir" to "1", others.last().getValue("folder").jsonPrimitive.content to others.last().getValue("is_locked").jsonPrimitive.content)
     }
 }

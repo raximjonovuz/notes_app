@@ -138,6 +138,7 @@ class AuthRepository(
                     .filter { it.reminderAt != null }
                     .forEach { scheduler.cancelReminder(it.id) }
                 noteDao.deleteAllForUser(session.userId)
+                com.example.notes.data.local.FolderStore.clear(context, session.userId)
                 com.example.notes.data.local.SyncStore.setLastCursor(context, session.userId, 0L)
                 AuthStore.remove(context, session.email)
                 onSessionChanged()

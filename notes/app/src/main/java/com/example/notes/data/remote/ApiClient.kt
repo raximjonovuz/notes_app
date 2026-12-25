@@ -991,7 +991,10 @@ data class NoteSyncDto(
     /** 0 means the reminder was removed. */
     val reminder_at: Long? = null,
     val reminder_repeat: String? = null,
-    val reminder_alert_mode: String? = null
+    val reminder_alert_mode: String? = null,
+    /** Null as above; empty means the note is in no folder. Sent together with the lock. */
+    val folder: String? = null,
+    val is_locked: Int? = null
 ) {
     /** The reminder as one comparable value; null when the server does not know it. */
     val reminderKey: String?

@@ -1,9 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="widget_description">Заметки и напоминания на главном экране</string>
-    <string name="widget_sample_reminder">Сегодня, 19:00</string>
-    <string name="widget_sample_title1">Встреча</string>
-    <string name="widget_sample_text1">Взять документы</string>
-    <string name="widget_sample_title2">Покупки</string>
-    <string name="widget_sample_text2">☐ Хлеб\n☐ Молоко</string>
+    <string name="widget_description">Одна выбранная заметка на главном экране</string>
+    <string name="widget_sample_title">Покупки</string>
+    <string name="widget_sample_text">☐ Хлеб\n☐ Молоко\n☐ Яблоки</string>
 </resources>

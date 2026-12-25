@@ -93,7 +93,7 @@ object ReminderRescheduler {
             }
             if (trigger >= since && !ReminderLog.wasShown(context, note.id, trigger)) {
                 // The phone was off or the app was stopped at that time.
-                if (NoteNotificationHelper.showNoteReminder(context, note)) {
+                if (NoteNotificationHelper.showNoteReminder(context, note, dao.isNoteLocked(note.id))) {
                     ReminderLog.markShown(context, note.id, trigger)
                 }
             }

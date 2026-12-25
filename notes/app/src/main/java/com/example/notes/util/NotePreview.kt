@@ -13,10 +13,6 @@ object NotePreview {
         .joinToString("\n")
         .take(maxLength)
 
-    fun hasImage(content: String) = blocks(content).any { it is ContentBlock.ImageBlock }
-
-    fun hasAudio(content: String) = blocks(content).any { it is ContentBlock.AudioBlock }
-
     private fun blocks(content: String) =
         runCatching { parseBlocksFromContent(content) }.getOrDefault(emptyList())
 

@@ -69,7 +69,7 @@ object NoteNotificationHelper {
     }
 
     /** Returns false when the system does not let the app show notifications. */
-    fun showNoteReminder(context: Context, note: NoteEntity): Boolean {
+    fun showNoteReminder(context: Context, note: NoteEntity, locked: Boolean): Boolean {
         ensureChannelsCreated(context)
         val manager = NotificationManagerCompat.from(context)
         if (!manager.areNotificationsEnabled()) return false
@@ -78,9 +78,15 @@ object NoteNotificationHelper {
         val isAlarm = note.reminderAlertMode == NoteAlarmScheduler.ALERT_ALARM
         val channelId = if (isAlarm) CHANNEL_REMINDER_ALARM else CHANNEL_REMINDER_SOUND
 
-        val s = LanguageManager.currentStrings(context).reminders
-        val titleText = note.title.trim().ifBlank { s.untitledNote }
-        val plainPreview = com.example.notes.util.NotePreview.text(note.content).ifBlank { titleText }
+        val strings = LanguageManager.currentStrings(context)
+        val s = strings.reminders
+        val folders = strings.actions.folders
+        val titleText = if (locked) folders.lockedNote else note.title.trim().ifBlank { s.untitledNote }
+        val plainPreview = if (locked) {
+            folders.lockedNoteText
+        } else {
+            com.example.notes.util.NotePreview.text(note.content).ifBlank { titleText }
+        }
 
         val openIntent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP

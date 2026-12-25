@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="uz">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Smart Notes: Google Play</title>
+<meta name="description" content="Smart Notes: Ovozli eslatma ilovasini Google Play'dan yuklab oling.">
+<meta property="og:title" content="Smart Notes: Ovozli eslatma">
+<meta property="og:image" content="https://notes.raximjonov.uz/og-image.png">
+<link rel="icon" href="/favicon.svg">
+<style>
+  body{margin:0;min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:24px;box-sizing:border-box;text-align:center;background:#0f2f26;color:#fff;font-family:system-ui,Roboto,sans-serif}
+  img{width:112px;height:112px;border-radius:26px}
+  h1{margin:0;font-size:26px}
+  p{margin:0;font-size:17px;color:#cfe3da}
+  a.btn{margin-top:12px;padding:18px 30px;border-radius:16px;background:#fff;color:#0f2f26;font-size:19px;font-weight:700;text-decoration:none}
+</style>
+</head>
+<body>
+<!-- Instagram does not open play.google.com links from a profile, so the profile links here. -->
+<img src="/icon-512.png" alt="">
+<h1>Smart Notes</h1>
+<p>Ovozli eslatma va qaydlar</p>
+<a class="btn" id="open" href="https://play.google.com/store/apps/details?id=com.raximjonov.smartnotes">Play Market'da ochish</a>
+<script>
+  var web = 'https://play.google.com/store/apps/details?id=com.raximjonov.smartnotes';
+  var target = web;
+  if (/Android/i.test(navigator.userAgent)) {
+    target = 'intent://details?id=com.raximjonov.smartnotes#Intent;scheme=market;package=com.android.vending;S.browser_fallback_url=' + encodeURIComponent(web) + ';end';
+    document.getElementById('open').href = target;
+  }
+  location.replace(target);
+</script>
+</body>
+</html>

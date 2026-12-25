@@ -45,6 +45,7 @@ export interface WebTranslations {
   navNotes: string;
   navFavorites: string;
   navTrash: string;
+  lockedNotes: string;
 
   // Dashboard
   trashBanner: string;
@@ -138,6 +139,7 @@ const uzTranslations: WebTranslations = {
   navNotes: 'Qaydlar',
   navFavorites: 'Sevimlilar',
   navTrash: 'Chiqindilar qutisi',
+  lockedNotes: 'Qulflangan qaydlar: {n}. Ular faqat ilovada ochiladi.',
 
   trashBanner: "Chiqindilar qutisidagi qaydlar qayta tiklanishi yoki butunlay o'chirilishi mumkin.",
   emptyFavorites: "Sevimli qaydlar yo'q",
@@ -249,6 +251,7 @@ const ruTranslations: WebTranslations = {
   navNotes: 'Заметки',
   navFavorites: 'Избранное',
   navTrash: 'Корзина',
+  lockedNotes: 'Заметок под замком: {n}. Они открываются только в приложении.',
 
   trashBanner: 'Заметки в корзине можно восстановить или удалить навсегда.',
   emptyFavorites: 'Нет избранных заметок',
@@ -360,6 +363,7 @@ const enTranslations: WebTranslations = {
   navNotes: 'Notes',
   navFavorites: 'Favorites',
   navTrash: 'Trash',
+  lockedNotes: 'Locked notes: {n}. They open only in the app.',
 
   trashBanner: 'Notes in Trash can be restored or deleted permanently.',
   emptyFavorites: 'No favorite notes',

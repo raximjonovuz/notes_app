@@ -15,7 +15,9 @@ import com.google.android.play.core.install.model.AppUpdateType
 import com.google.android.play.core.install.model.InstallStatus
 import com.google.android.play.core.install.model.UpdateAvailability
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -31,6 +33,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.NoteAlt
 import androidx.compose.material.icons.filled.NotificationsActive
@@ -78,6 +81,7 @@ import com.example.notes.ui.edit.NoteEditViewModel
 import com.example.notes.ui.notes.NotesFilter
 import com.example.notes.ui.notes.NotesListScreen
 import com.example.notes.ui.notes.NotesListViewModel
+import com.example.notes.ui.folders.icon
 import com.example.notes.ui.i18n.LanguageManager
 import com.example.notes.ui.i18n.appStrings
 import com.example.notes.ui.settings.SettingsScreen
@@ -96,7 +100,8 @@ private object Routes {
     const val FAVORITES = "favorites"
     const val REMINDERS = "reminders"
     const val TRASH = "trash"
-    const val NOTE_EDIT = "note_edit/{noteId}?checklist={checklist}&imageUri={imageUri}&audioPath={audioPath}&audioDur={audioDur}&voiceText={voiceText}"
+    const val FOLDER = "folder?name={name}"
+    const val NOTE_EDIT = "note_edit/{noteId}?folder={folder}&checklist={checklist}&imageUri={imageUri}&audioPath={audioPath}&audioDur={audioDur}&voiceText={voiceText}"
     const val SETTINGS = "settings"
     const val LOGIN = "login"
     fun noteEdit(
@@ -105,15 +110,19 @@ private object Routes {
         imageUri: String? = null,
         audioPath: String? = null,
         audioDurationMs: Long = 0L,
-        voiceText: String? = null
+        voiceText: String? = null,
+        folder: String = ""
     ): String {
         val id = noteId ?: 0L
         val encodedImage = if (!imageUri.isNullOrBlank()) java.net.URLEncoder.encode(imageUri, "UTF-8") else ""
         val encodedAudio = if (!audioPath.isNullOrBlank()) java.net.URLEncoder.encode(audioPath, "UTF-8") else ""
         val encodedVoiceText = if (!voiceText.isNullOrBlank()) java.net.URLEncoder.encode(voiceText, "UTF-8") else ""
-        return "note_edit/$id?checklist=$isChecklist&imageUri=$encodedImage&audioPath=$encodedAudio&audioDur=$audioDurationMs&voiceText=$encodedVoiceText"
+        return "note_edit/$id?folder=${android.net.Uri.encode(folder)}&checklist=$isChecklist&imageUri=$encodedImage&audioPath=$encodedAudio&audioDur=$audioDurationMs&voiceText=$encodedVoiceText"
     }
 }
+
+private fun NavHostController.openFolder(name: String) =
+    navigate("folder?name=${android.net.Uri.encode(name)}") { popUpTo(Routes.NOTES_LIST) }
 
 /**
  * The note (reminder, share) or the action (icon menu) this start asked for.
@@ -232,6 +241,16 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        com.example.notes.util.FolderLock.onAppShown()
+    }
+
+    override fun onStop() {
+        super.onStop()
+        com.example.notes.util.FolderLock.onAppHidden()
+    }
+
     override fun onPause() {
         super.onPause()
         val app = applicationContext as NotesApplication
@@ -264,20 +283,25 @@ private fun AppScreen(repository: NoteRepository, application: NotesApplication)
         factory = NotesListViewModel.Factory(repository, application)
     )
 
-    LaunchedEffect(currentRoute) {
+    val currentFolder = currentBackStackEntry?.arguments?.getString("name").orEmpty()
+        .takeIf { currentRoute == Routes.FOLDER }.orEmpty()
+
+    LaunchedEffect(currentRoute, currentFolder) {
         notesListViewModel.setFilter(
             when (currentRoute) {
                 Routes.FAVORITES -> NotesFilter.FAVORITES
                 Routes.REMINDERS -> NotesFilter.REMINDERS
                 Routes.TRASH -> NotesFilter.TRASH
+                Routes.FOLDER -> NotesFilter.FOLDER
                 else -> NotesFilter.ALL
-            }
+            },
+            currentFolder
         )
     }
 
     // Only show the navigation drawer on the notes-list routes (NOTES_LIST,
     // FAVORITES, TRASH). On other screens the drawer is not rendered at all.
-    val drawerRoutes = setOf(Routes.NOTES_LIST, Routes.FAVORITES, Routes.REMINDERS, Routes.TRASH)
+    val drawerRoutes = setOf(Routes.NOTES_LIST, Routes.FAVORITES, Routes.REMINDERS, Routes.TRASH, Routes.FOLDER)
     val showNavigationDrawer = currentRoute in drawerRoutes
 
     // Make sure the drawer is closed any time the user navigates away from
@@ -303,6 +327,8 @@ private fun AppScreen(repository: NoteRepository, application: NotesApplication)
     val favoriteCount by repository.favoriteCount.collectAsStateWithLifecycle(initialValue = 0)
     val reminderCount by repository.reminderCount.collectAsStateWithLifecycle(initialValue = 0)
     val trashedCount by repository.trashedCount.collectAsStateWithLifecycle(initialValue = 0)
+    val folders by repository.folders.collectAsStateWithLifecycle(initialValue = emptyList())
+    var showNewFolder by remember { mutableStateOf(false) }
     val userId by repository.userIdFlow.collectAsStateWithLifecycle()
     var showLogoutConfirmDialog by remember { mutableStateOf(false) }
     val s = appStrings()
@@ -331,6 +357,8 @@ private fun AppScreen(repository: NoteRepository, application: NotesApplication)
                         selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer
                     )
 
+                    // Scrolls when there are many folders; the last items stay in place.
+                    Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
                     NavigationDrawerItem(
                         icon = { Icon(Icons.Filled.NoteAlt, contentDescription = null) },
                         label = { Text(s.allNotes, style = MaterialTheme.typography.bodyMedium, fontWeight = androidx.compose.ui.text.font.FontWeight.Medium) },
@@ -423,7 +451,47 @@ private fun AppScreen(repository: NoteRepository, application: NotesApplication)
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp)
                     )
 
-                    Spacer(modifier = Modifier.weight(1f))
+                    Text(
+                        text = s.actions.folders.title,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(start = 28.dp, end = 28.dp, top = 16.dp, bottom = 6.dp)
+                    )
+                    folders.forEach { folder ->
+                        NavigationDrawerItem(
+                            icon = { Icon(folder.icon(), contentDescription = if (folder.locked) s.actions.folders.closedTitle else null) },
+                            label = {
+                                Text(
+                                    folder.name,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = androidx.compose.ui.text.font.FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                                )
+                            },
+                            badge = {
+                                if (folder.count > 0) DrawerBadge(folder.count, isSelected = currentFolder == folder.name)
+                            },
+                            selected = currentFolder == folder.name,
+                            shape = RoundedCornerShape(24.dp),
+                            colors = navItemColors,
+                            onClick = {
+                                scope.launch { drawerState.close() }
+                                if (currentFolder != folder.name) navController.openFolder(folder.name)
+                            },
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp)
+                        )
+                    }
+                    NavigationDrawerItem(
+                        icon = { Icon(Icons.Filled.Add, contentDescription = null) },
+                        label = { Text(s.actions.folders.new, style = MaterialTheme.typography.bodyMedium, fontWeight = androidx.compose.ui.text.font.FontWeight.Medium) },
+                        selected = false,
+                        shape = RoundedCornerShape(24.dp),
+                        colors = navItemColors,
+                        onClick = { showNewFolder = true },
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp)
+                    )
+                    }
 
                     androidx.compose.material3.HorizontalDivider(
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
@@ -481,6 +549,17 @@ private fun AppScreen(repository: NoteRepository, application: NotesApplication)
                 scope = scope,
                 startAction = startAction,
                 onStartAction = { startAction = it }
+            )
+        }
+
+        if (showNewFolder) {
+            com.example.notes.ui.folders.NewFolderDialog(
+                onDismiss = { showNewFolder = false },
+                onCreated = {
+                    showNewFolder = false
+                    scope.launch { drawerState.close() }
+                    navController.openFolder(it)
+                }
             )
         }
 
@@ -700,6 +779,55 @@ private fun AppNavHost(
             )
         }
 
+        composable(
+            route = Routes.FOLDER,
+            arguments = listOf(navArgument("name") { type = NavType.StringType; defaultValue = "" })
+        ) { entry ->
+            val folder = entry.arguments?.getString("name").orEmpty()
+            val folderLocked by remember(folder) { repository.folderLocked(folder) }
+                .collectAsStateWithLifecycle(initialValue = null)
+            fun leave() = navController.navigate(Routes.NOTES_LIST) {
+                popUpTo(Routes.NOTES_LIST) { inclusive = true }
+            }
+            com.example.notes.ui.folders.LockGate(folderLocked, onLeave = ::leave) { NotesListScreen(
+                viewModel = notesListViewModel,
+                filter = NotesFilter.FOLDER,
+                folder = folder,
+                onFolderGone = { newName -> if (newName == null) leave() else navController.openFolder(newName) },
+                isDrawerOpen = isDrawerOpen,
+                onAddNote = {
+                    navController.navigate(Routes.noteEdit(null, folder = folder))
+                },
+                onAddChecklistNote = {
+                    navController.navigate(Routes.noteEdit(null, folder = folder, isChecklist = true))
+                },
+                onAddNoteWithImage = { uri ->
+                    navController.navigate(Routes.noteEdit(null, folder = folder, imageUri = uri))
+                },
+                onAddNoteWithVoiceAudio = { path, dur ->
+                    navController.navigate(Routes.noteEdit(null, folder = folder, audioPath = path, audioDurationMs = dur))
+                },
+                onAddNoteWithVoiceText = { text ->
+                    navController.navigate(Routes.noteEdit(null, folder = folder, voiceText = text))
+                },
+                onRequireSignIn = {
+                    navController.navigate(Routes.LOGIN)
+                },
+                onNoteClick = { noteId ->
+                    navController.navigate(Routes.noteEdit(noteId))
+                },
+                onMenuClick = {
+                    scope.launch {
+                        when {
+                            drawerState.isClosed -> drawerState.open()
+                            else -> drawerState.close()
+                        }
+                    }
+                },
+                onLogout = handleLogout
+            ) }
+        }
+
         composable(Routes.REMINDERS) {
             NotesListScreen(
                 viewModel = notesListViewModel,
@@ -763,6 +891,7 @@ private fun AppNavHost(
             route = Routes.NOTE_EDIT,
             arguments = listOf(
                 navArgument("noteId") { type = NavType.LongType },
+                navArgument("folder") { type = NavType.StringType; defaultValue = "" },
                 navArgument("checklist") {
                     type = NavType.BoolType
                     defaultValue = false
@@ -889,7 +1018,17 @@ private fun AppNavHost(
                 }
             } else null
 
-            NoteEditScreen(
+            val folder = backStackEntry.arguments?.getString("folder").orEmpty()
+            LaunchedEffect(noteEditViewModel) {
+                if (noteEditViewModel.startFolder.isEmpty()) noteEditViewModel.startFolder = folder
+            }
+            val editState by noteEditViewModel.state.collectAsStateWithLifecycle()
+            // A new note gets its id with the first save.
+            val savedId = noteId ?: editState.id
+            val noteLocked by remember(savedId, folder) {
+                if (savedId != 0L) repository.observeLocked(savedId) else repository.folderLocked(folder)
+            }.collectAsStateWithLifecycle(initialValue = null)
+            com.example.notes.ui.folders.LockGate(noteLocked, onLeave = { navController.popBackStack() }) { NoteEditScreen(
                 noteId = noteId,
                 viewModel = noteEditViewModel,
                 startAsChecklist = isChecklist,
@@ -903,7 +1042,7 @@ private fun AppNavHost(
                 onBack = {
                     navController.popBackStack()
                 }
-            )
+            ) }
         }
 
         composable(Routes.SETTINGS) {
