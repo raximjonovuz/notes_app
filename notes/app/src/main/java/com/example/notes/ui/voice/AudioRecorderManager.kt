@@ -77,8 +77,9 @@ class AudioRecorderManager(
             )
             startMeterLoop()
         } catch (t: Throwable) {
+            com.example.notes.util.Logger.w("AudioRecorder", "Recording did not start: ${t.message}")
             stopInternal(deleteFile = true)
-            _state.value = RecorderUiState(error = t.message ?: "Mikrofonni ishga tushirib bo'lmadi")
+            _state.value = RecorderUiState(error = com.example.notes.ui.i18n.LanguageManager.currentStrings(context).actions.microphoneError)
         }
     }
 

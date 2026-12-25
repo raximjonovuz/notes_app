@@ -79,21 +79,16 @@ fun highlightSearchMatches(
     if (q.isEmpty() || text.isEmpty()) return AnnotatedString(text)
     return buildAnnotatedString {
         append(text)
-        var startIdx = 0
-        while (startIdx < text.length) {
-            val found = text.indexOf(q, startIndex = startIdx, ignoreCase = true)
-            if (found < 0) break
-            val end = (found + q.length).coerceAtMost(text.length)
+        for (match in NoteSearch.findAll(text, q)) {
             addStyle(
                 SpanStyle(
                     background = highlightBg,
                     color = highlightTextColor,
                     fontWeight = FontWeight.SemiBold
                 ),
-                found,
-                end
+                match.first,
+                match.last + 1
             )
-            startIdx = end
         }
     }
 }
@@ -107,7 +102,7 @@ fun buildMatchingSnippet(text: String, query: String, maxChars: Int = 160): Stri
     if (clean.isEmpty()) return ""
     val q = query.trim()
     if (q.isEmpty()) return clean.take(maxChars)
-    val idx = clean.indexOf(q, ignoreCase = true)
+    val idx = NoteSearch.findAll(clean, q).firstOrNull()?.first ?: -1
     if (idx < 0 || idx < 45) return clean.take(maxChars)
     val start = (idx - 35).coerceAtLeast(0)
     val end = (start + maxChars).coerceAtMost(clean.length)

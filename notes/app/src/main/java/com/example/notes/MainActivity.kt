@@ -358,7 +358,7 @@ private fun AppScreen(repository: NoteRepository, application: NotesApplication)
 
                     NavigationDrawerItem(
                         icon = { Icon(Icons.Filled.NotificationsActive, contentDescription = null) },
-                        label = { Text("Eslatmalar", style = MaterialTheme.typography.bodyMedium, fontWeight = androidx.compose.ui.text.font.FontWeight.Medium) },
+                        label = { Text(s.reminders.title, style = MaterialTheme.typography.bodyMedium, fontWeight = androidx.compose.ui.text.font.FontWeight.Medium) },
                         badge = {
                             if (reminderCount > 0) {
                                 DrawerBadge(count = reminderCount, isSelected = currentRoute == Routes.REMINDERS)
@@ -481,7 +481,7 @@ private fun AppScreen(repository: NoteRepository, application: NotesApplication)
                             showLogoutConfirmDialog = false
                             scope.launch {
                                 drawerState.close()
-                                com.example.notes.data.remote.AuthRepository(context).clearAll()
+                                com.example.notes.data.remote.AuthRepository(context, repository::refreshActiveUser).clearAll()
                                 navController.navigate(Routes.LOGIN) {
                                     popUpTo(navController.graph.id) { inclusive = true }
                                 }
@@ -524,7 +524,7 @@ private fun AppNavHost(
     val handleLogout: () -> Unit = {
         scope.launch {
             drawerState.close()
-            com.example.notes.data.remote.AuthRepository(application).clearAll()
+            com.example.notes.data.remote.AuthRepository(application, repository::refreshActiveUser).clearAll()
             navController.navigate(Routes.LOGIN) {
                 popUpTo(navController.graph.id) { inclusive = true }
             }

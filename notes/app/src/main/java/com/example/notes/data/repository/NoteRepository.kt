@@ -3,9 +3,11 @@ package com.example.notes.data.repository
 import android.content.Context
 import com.example.notes.data.local.AuthStore
 import com.example.notes.data.local.NoteDao
+import com.example.notes.alarm.ReminderRescheduler
 import com.example.notes.data.local.NoteEntity
 import com.example.notes.data.local.replaceMediaUris
 import com.example.notes.util.Logger
+import com.example.notes.util.NoteSearch
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -14,6 +16,8 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 /**
@@ -45,25 +49,35 @@ class NoteRepository(
         Logger.d("NoteRepo", "refreshActiveUser: was=$wasId now=$newId")
         if (wasId != newId) {
             _userIdFlow.value = newId
-            if (wasId == 0 && newId != 0) {
-                ioScope.launch {
-                    try {
-                        val migrated = noteDao.migrateAnonymousNotesToUser(newId)
-                        if (migrated > 0) {
-                            Logger.d(
-                                "NoteRepo",
-                                "migrated $migrated anonymous note(s) to userId=$newId"
-                            )
-                        }
-                    } catch (t: Throwable) {
-                        Logger.w("NoteRepo", "anonymous-note migration failed", t)
+        }
+        ioScope.launch {
+            // Runs on every start while signed in, not only at the moment of
+            // sign-in: if the app was closed right then, the guest's notes
+            // would stay hidden for good.
+            if (newId != 0) {
+                try {
+                    val migrated = noteDao.migrateAnonymousNotesToUser(newId)
+                    if (migrated > 0) {
+                        Logger.d("NoteRepo", "migrated $migrated anonymous note(s) to userId=$newId")
                     }
+                } catch (t: Throwable) {
+                    Logger.w("NoteRepo", "anonymous-note migration failed", t)
                 }
+            }
+            if (wasId != newId) {
+                // Silence the previous account's reminders, set this one's.
+                runCatching { ReminderRescheduler.run(context, noteDao) }
+                    .onFailure { Logger.w("NoteRepo", "reminder reschedule failed", it) }
             }
         }
     }
 
     fun activeUserId(): Int = _userIdFlow.value
+
+    private val searchIndex = NoteSearch.Index()
+
+    private fun Flow<List<NoteEntity>>.matching(query: String): Flow<List<NoteEntity>> =
+        map { searchIndex.filter(it, query) }.flowOn(Dispatchers.Default)
 
     val allNotes: Flow<List<NoteEntity>> =
         userIdFlow.flatMapLatest { noteDao.getAllNotes(it) }
@@ -71,7 +85,7 @@ class NoteRepository(
         userIdFlow.flatMapLatest { noteDao.getNoteCount(it) }
 
     fun searchNotes(query: String): Flow<List<NoteEntity>> =
-        userIdFlow.flatMapLatest { noteDao.searchNotes(query, it) }
+        userIdFlow.flatMapLatest { noteDao.getAllNotes(it) }.matching(query)
 
     val favoriteNotes: Flow<List<NoteEntity>> =
         userIdFlow.flatMapLatest { noteDao.getFavoriteNotes(it) }
@@ -79,7 +93,7 @@ class NoteRepository(
         userIdFlow.flatMapLatest { noteDao.getFavoriteCount(it) }
 
     fun searchFavoriteNotes(query: String): Flow<List<NoteEntity>> =
-        userIdFlow.flatMapLatest { noteDao.searchFavoriteNotes(query, it) }
+        userIdFlow.flatMapLatest { noteDao.getFavoriteNotes(it) }.matching(query)
 
     val trashedNotes: Flow<List<NoteEntity>> =
         userIdFlow.flatMapLatest { noteDao.getTrashedNotes(it) }
@@ -87,7 +101,7 @@ class NoteRepository(
         userIdFlow.flatMapLatest { noteDao.getTrashedCount(it) }
 
     fun searchTrashedNotes(query: String): Flow<List<NoteEntity>> =
-        userIdFlow.flatMapLatest { noteDao.searchTrashedNotes(query, it) }
+        userIdFlow.flatMapLatest { noteDao.getTrashedNotes(it) }.matching(query)
 
     val reminderNotes: Flow<List<NoteEntity>> =
         userIdFlow.flatMapLatest { noteDao.getReminderNotes(it) }
@@ -95,7 +109,7 @@ class NoteRepository(
         userIdFlow.flatMapLatest { noteDao.getReminderCount(it) }
 
     fun searchReminderNotes(query: String): Flow<List<NoteEntity>> =
-        userIdFlow.flatMapLatest { noteDao.searchReminderNotes(query, it) }
+        userIdFlow.flatMapLatest { noteDao.getReminderNotes(it) }.matching(query)
 
     suspend fun getNoteById(id: Long): NoteEntity? =
         noteDao.getNoteById(id)

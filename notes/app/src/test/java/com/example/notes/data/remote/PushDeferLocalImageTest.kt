@@ -148,15 +148,9 @@ class PushDeferLocalImageTest {
         override fun getAllNotes(userId: Int) =
             kotlinx.coroutines.flow.flowOf(emptyList<com.example.notes.data.local.NoteEntity>())
         override suspend fun getNoteById(id: Long) = null
-        override fun searchNotes(query: String, userId: Int) =
-            kotlinx.coroutines.flow.flowOf(emptyList<com.example.notes.data.local.NoteEntity>())
         override fun getFavoriteNotes(userId: Int) =
             kotlinx.coroutines.flow.flowOf(emptyList<com.example.notes.data.local.NoteEntity>())
-        override fun searchFavoriteNotes(query: String, userId: Int) =
-            kotlinx.coroutines.flow.flowOf(emptyList<com.example.notes.data.local.NoteEntity>())
         override fun getTrashedNotes(userId: Int) =
-            kotlinx.coroutines.flow.flowOf(emptyList<com.example.notes.data.local.NoteEntity>())
-        override fun searchTrashedNotes(query: String, userId: Int) =
             kotlinx.coroutines.flow.flowOf(emptyList<com.example.notes.data.local.NoteEntity>())
         override fun getNoteCount(userId: Int) = kotlinx.coroutines.flow.flowOf(0)
         override fun getFavoriteCount(userId: Int) = kotlinx.coroutines.flow.flowOf(0)
@@ -178,7 +172,6 @@ class PushDeferLocalImageTest {
         override suspend fun updateContentOnly(localId: Long, newContent: String) {}
         override suspend fun migrateAnonymousNotesToUser(userId: Int): Int = 0
         override fun getReminderNotes(userId: Int) = kotlinx.coroutines.flow.flowOf(emptyList<com.example.notes.data.local.NoteEntity>())
-        override fun searchReminderNotes(query: String, userId: Int) = kotlinx.coroutines.flow.flowOf(emptyList<com.example.notes.data.local.NoteEntity>())
         override fun getReminderCount(userId: Int) = kotlinx.coroutines.flow.flowOf(0)
         override suspend fun deleteAllForUser(userId: Int) {}
         override suspend fun getNotesWithActiveReminders(): List<com.example.notes.data.local.NoteEntity> = emptyList()

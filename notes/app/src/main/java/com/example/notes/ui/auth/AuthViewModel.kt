@@ -154,7 +154,7 @@ class AuthViewModel(
                 }.onFailure { err ->
                     _state.value = _state.value.copy(
                         isGoogleLoading = false,
-                        errorMessage = err.localizedMessage ?: "Google sign-in failed.",
+                        errorMessage = err.localizedMessage ?: com.example.notes.ui.i18n.LanguageManager.strings.actions.genericError,
                         pendingNonce = null
                     )
                 }
@@ -184,7 +184,7 @@ class AuthViewModel(
             }.onFailure { err ->
                 _state.value = _state.value.copy(
                     isLoading = false,
-                    errorMessage = err.localizedMessage ?: "Login failed."
+                    errorMessage = err.localizedMessage ?: com.example.notes.ui.i18n.LanguageManager.strings.actions.genericError
                 )
                 onDone(false)
             }
@@ -211,7 +211,7 @@ class AuthViewModel(
             }.onFailure { err ->
                 _state.value = _state.value.copy(
                     isLoading = false,
-                    errorMessage = err.localizedMessage ?: "Registration failed."
+                    errorMessage = err.localizedMessage ?: com.example.notes.ui.i18n.LanguageManager.strings.actions.genericError
                 )
                 onDone(false)
             }

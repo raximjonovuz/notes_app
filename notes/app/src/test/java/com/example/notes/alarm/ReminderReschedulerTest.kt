@@ -5,9 +5,13 @@ import android.app.NotificationManager
 import android.content.Context
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import com.example.notes.data.local.AuthStore
 import com.example.notes.data.local.NoteDao
 import com.example.notes.data.local.NoteDatabase
 import com.example.notes.data.local.NoteEntity
+import com.example.notes.notification.NoteNotificationHelper
+import com.example.notes.ui.i18n.AppLanguage
+import com.example.notes.ui.i18n.LanguageManager
 import java.util.TimeZone
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -39,6 +43,8 @@ class ReminderReschedulerTest {
     @After
     fun tearDown() {
         TimeZone.setDefault(zone)
+        LanguageManager.setLanguage(context, AppLanguage.UZ)
+        AuthStore.clearAll(context)
         db.close()
     }
 
@@ -90,5 +96,46 @@ class ReminderReschedulerTest {
         ReminderLog.setSnooze(context, 1, now + hour)
         ReminderRescheduler.run(context, dao, now)
         assertEquals(listOf(now + hour), alarms().map { it.triggerAtTime })
+    }
+
+    @Test
+    fun `reminders of a signed-out account are silenced`() = runBlocking {
+        AuthStore.saveOrUpdate(context, AuthStore.Session("a@example.com", 7, "token"))
+        dao.insertNote(NoteEntity(id = 1, title = "t", serverId = "s", userId = 7, reminderAt = now + hour))
+        ReminderLog.setSnooze(context, 1, now + 2 * hour)
+        ReminderRescheduler.run(context, dao, now)
+        assertEquals(2, alarms().size)
+
+        AuthStore.clearAll(context)
+        ReminderRescheduler.run(context, dao, now)
+        assertEquals(0, alarms().size)
+
+        AuthStore.saveOrUpdate(context, AuthStore.Session("a@example.com", 7, "token"))
+        ReminderRescheduler.run(context, dao, now)
+        assertEquals(listOf(now + hour), alarms().map { it.triggerAtTime })
+    }
+
+    @Test
+    fun `an expired session keeps its reminders`() = runBlocking {
+        AuthStore.saveOrUpdate(context, AuthStore.Session("a@example.com", 7, "token", expired = true))
+        dao.insertNote(NoteEntity(id = 1, title = "t", serverId = "s", userId = 7, reminderAt = now + hour))
+        ReminderRescheduler.run(context, dao, now)
+        assertEquals(1, alarms().size)
+    }
+
+    @Test
+    fun `notification speaks the app language`() = runBlocking {
+        LanguageManager.setLanguage(context, AppLanguage.UZ)
+        LanguageManager.setLanguage(context, AppLanguage.RU)
+        ReminderRescheduler.run(context, dao, now - 3 * hour)
+        add(now - hour)
+        ReminderRescheduler.run(context, dao, now)
+        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val actions = shadowOf(manager).allNotifications.single().actions.map { it.title.toString() }
+        assertEquals(listOf("Через 10 минут", "Готово"), actions)
+        assertEquals(
+            "Напоминания (уведомление)",
+            manager.getNotificationChannel(NoteNotificationHelper.CHANNEL_REMINDER_SOUND).name.toString()
+        )
     }
 }

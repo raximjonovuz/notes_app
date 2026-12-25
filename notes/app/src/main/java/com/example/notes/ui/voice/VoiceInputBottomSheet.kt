@@ -228,14 +228,14 @@ fun VoiceInputBottomSheet(
                         recorderManager.cancelAndDiscard()
                         serverText = resp.text
                     } else {
-                        transcribeError = "Matn aniqlanmadi, qayta urinib ko'ring"
+                        transcribeError = s.actions.speechNotRecognized
                     }
                 },
                 onFailure = { e ->
                     transcribeError = if (e is VoiceApiException && e.errorCode == "quota_exceeded") {
                         s.voiceQuotaExceeded
                     } else {
-                        e.message ?: "Xatolik yuz berdi"
+                        e.message ?: s.actions.genericError
                     }
                     ApiClient.getVoiceQuota().onSuccess { quota = it }
                 }

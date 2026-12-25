@@ -14,6 +14,7 @@ import com.example.notes.MainActivity
 import com.example.notes.R
 import com.example.notes.alarm.NoteAlarmScheduler
 import com.example.notes.data.local.NoteEntity
+import com.example.notes.ui.i18n.LanguageManager
 import com.example.notes.ui.edit.parseBlocksFromContent
 import com.example.notes.util.Logger
 
@@ -32,19 +33,22 @@ object NoteNotificationHelper {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
 
-        if (manager.getNotificationChannel(CHANNEL_REMINDER_SOUND) == null) {
+        // Calling this again for an existing channel only updates its name and
+        // description, which is how they follow the app language.
+        val s = LanguageManager.currentStrings(context).reminders
+        run {
             val soundChannel = NotificationChannel(
                 CHANNEL_REMINDER_SOUND,
-                "Eslatmalar (Bildirishnoma)",
+                s.channelNotification,
                 NotificationManager.IMPORTANCE_HIGH
             ).apply {
-                description = "Note uchun belgilangan vaqtda keladigan bildirishnomalar"
+                description = s.channelNotificationDescription
                 enableVibration(true)
             }
             manager.createNotificationChannel(soundChannel)
         }
 
-        if (manager.getNotificationChannel(CHANNEL_REMINDER_ALARM) == null) {
+        run {
             val alarmUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
                 ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
             val audioAttrs = AudioAttributes.Builder()
@@ -53,10 +57,10 @@ object NoteNotificationHelper {
                 .build()
             val alarmChannel = NotificationChannel(
                 CHANNEL_REMINDER_ALARM,
-                "Eslatmalar (Budulnik)",
+                s.channelAlarm,
                 NotificationManager.IMPORTANCE_HIGH
             ).apply {
-                description = "Budulnik ovozi bilan chalinadigan muhim eslatmalar"
+                description = s.channelAlarmDescription
                 setSound(alarmUri, audioAttrs)
                 enableVibration(true)
                 vibrationPattern = longArrayOf(0, 500, 250, 500, 250, 500)
@@ -75,7 +79,8 @@ object NoteNotificationHelper {
         val isAlarm = note.reminderAlertMode == NoteAlarmScheduler.ALERT_ALARM
         val channelId = if (isAlarm) CHANNEL_REMINDER_ALARM else CHANNEL_REMINDER_SOUND
 
-        val titleText = note.title.trim().ifBlank { "SmartNotes eslatmasi" }
+        val s = LanguageManager.currentStrings(context).reminders
+        val titleText = note.title.trim().ifBlank { s.untitledNote }
         val plainPreview = extractPlainPreview(note.content).ifBlank { titleText }
 
         val openIntent = Intent(context, MainActivity::class.java).apply {
@@ -119,8 +124,8 @@ object NoteNotificationHelper {
             .setCategory(if (isAlarm) NotificationCompat.CATEGORY_ALARM else NotificationCompat.CATEGORY_REMINDER)
             .setContentIntent(openPendingIntent)
             .setAutoCancel(true)
-            .addAction(0, "10 daqiqa keyin", snoozePendingIntent)
-            .addAction(0, "Bajarildi", donePendingIntent)
+            .addAction(0, s.snooze, snoozePendingIntent)
+            .addAction(0, s.done, donePendingIntent)
 
         return try {
             manager.notify(notifId, builder.build())

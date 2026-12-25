@@ -102,4 +102,16 @@ class NoteEditSaveTest {
         until { fresh.state.value.id > 0 }
         assertTrue(db.noteDao().getNoteById(fresh.state.value.id)!!.reminderAt != null)
     }
+
+    @Test
+    fun `typing does not bring back a reminder marked done in the notification`() = runBlocking {
+        db.noteDao().updateReminder(1, 5_000L, "NONE", "SOUND")
+        vm = NoteEditViewModel(notes, NotesSyncRepository(db.noteDao(), ApplicationProvider.getApplicationContext(), pushScope = scope), scope, ApplicationProvider.getApplicationContext())
+        vm.loadNote(1)
+        until { vm.state.value.reminderAt == 5_000L }
+        db.noteDao().updateReminder(1, null, "NONE", "SOUND")
+        vm.onTitleChange("new title")
+        until { row().title == "new title" }
+        assertEquals(null, row().reminderAt)
+    }
 }

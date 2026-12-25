@@ -30,38 +30,16 @@ interface NoteDao {
     suspend fun getNoteById(id: Long): NoteEntity?
 
     @Query(
-        "SELECT * FROM notes WHERE " +
-        "(title LIKE '%' || :query || '%' OR content LIKE '%' || :query || '%') " +
-        "AND isTrashed = 0 AND deletedAt IS NULL AND userId = :userId " +
-        "ORDER BY isPinned DESC, updatedAt DESC"
-    )
-    fun searchNotes(query: String, userId: Int): Flow<List<NoteEntity>>
-
-    @Query(
         "SELECT * FROM notes WHERE isFavorite = 1 AND isTrashed = 0 AND deletedAt IS NULL AND userId = :userId " +
         "ORDER BY isPinned DESC, updatedAt DESC"
     )
     fun getFavoriteNotes(userId: Int): Flow<List<NoteEntity>>
 
     @Query(
-        "SELECT * FROM notes WHERE (title LIKE '%' || :query || '%' OR content LIKE '%' || :query || '%') " +
-        "AND isFavorite = 1 AND isTrashed = 0 AND deletedAt IS NULL AND userId = :userId " +
-        "ORDER BY isPinned DESC, updatedAt DESC"
-    )
-    fun searchFavoriteNotes(query: String, userId: Int): Flow<List<NoteEntity>>
-
-    @Query(
         "SELECT * FROM notes WHERE isTrashed = 1 AND deletedAt IS NULL AND userId = :userId " +
         "ORDER BY isPinned DESC, updatedAt DESC"
     )
     fun getTrashedNotes(userId: Int): Flow<List<NoteEntity>>
-
-    @Query(
-        "SELECT * FROM notes WHERE (title LIKE '%' || :query || '%' OR content LIKE '%' || :query || '%') " +
-        "AND isTrashed = 1 AND deletedAt IS NULL AND userId = :userId " +
-        "ORDER BY isPinned DESC, updatedAt DESC"
-    )
-    fun searchTrashedNotes(query: String, userId: Int): Flow<List<NoteEntity>>
 
     @Query("SELECT COUNT(*) FROM notes WHERE isTrashed = 0 AND deletedAt IS NULL AND userId = :userId")
     fun getNoteCount(userId: Int): Flow<Int>
@@ -77,13 +55,6 @@ interface NoteDao {
         "ORDER BY reminderAt ASC"
     )
     fun getReminderNotes(userId: Int): Flow<List<NoteEntity>>
-
-    @Query(
-        "SELECT * FROM notes WHERE (title LIKE '%' || :query || '%' OR content LIKE '%' || :query || '%') " +
-        "AND reminderAt IS NOT NULL AND isTrashed = 0 AND deletedAt IS NULL AND userId = :userId " +
-        "ORDER BY reminderAt ASC"
-    )
-    fun searchReminderNotes(query: String, userId: Int): Flow<List<NoteEntity>>
 
     @Query("SELECT COUNT(*) FROM notes WHERE reminderAt IS NOT NULL AND isTrashed = 0 AND deletedAt IS NULL AND userId = :userId")
     fun getReminderCount(userId: Int): Flow<Int>

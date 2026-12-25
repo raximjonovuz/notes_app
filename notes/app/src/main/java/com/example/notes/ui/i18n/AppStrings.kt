@@ -73,6 +73,9 @@ object LanguageManager {
         context.applicationContext
             .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit { putString(KEY_LANGUAGE, newLanguage.code) }
+        // Channel names are shown in the phone's settings.
+        com.example.notes.notification.NoteNotificationHelper.ensureChannelsCreated(context)
+        com.example.notes.notification.AppUpdateNotifier.refreshChannelName(context)
     }
 
     fun currentStrings(context: Context? = null): AppStrings {
@@ -181,9 +184,7 @@ data class AppStrings(
     val offline: String,
     val speedDialChecklist: String,
     val speedDialImage: String,
-    val speedDialDrawing: String,
     val speedDialVoice: String,
-    val drawingComingSoon: String,
     val voiceComingSoon: String,
     val googleAccountTitle: String,
     val noAccountSignedIn: String,
@@ -337,6 +338,10 @@ data class AppStrings(
     val voiceConsentAgree: String,
     val voiceConsentDecline: String,
 
+    val reminders: ReminderStrings,
+    val search: SearchStrings,
+    val actions: ActionStrings,
+
     // Daily Reminder Notification
     val reminderChannelName: String,
     val reminderChannelDescription: String,
@@ -421,9 +426,7 @@ val StringsUz = AppStrings(
     offline = "Oflayn",
     speedDialChecklist = "Ro'yxat",
     speedDialImage = "Rasm",
-    speedDialDrawing = "Chizish",
     speedDialVoice = "Ovozli eslatma",
-    drawingComingSoon = "Chizish funksiyasi tez orada qo'shiladi",
     voiceComingSoon = "Ovozli eslatma tez orada qo'shiladi",
     googleAccountTitle = "Google hisobi",
     noAccountSignedIn = "Hisobga kirilmagan",
@@ -575,6 +578,9 @@ val StringsUz = AppStrings(
     voiceConsentAgree = "Roziman",
     voiceConsentDecline = "Bekor qilish",
 
+    reminders = RemindersUz,
+    search = SearchUz,
+    actions = ActionsUz,
     reminderChannelName = "Kunlik eslatmalar",
     reminderChannelDescription = "Kunlik faollik va qaydlar eslatmalari",
     reminderMessages = listOf(
@@ -662,9 +668,7 @@ val StringsRu = AppStrings(
     offline = "Офлайн",
     speedDialChecklist = "Список",
     speedDialImage = "Фото",
-    speedDialDrawing = "Рисунок",
     speedDialVoice = "Голосовая",
-    drawingComingSoon = "Функция рисования скоро появится",
     voiceComingSoon = "Голосовые заметки скоро появятся",
     googleAccountTitle = "Аккаунт Google",
     noAccountSignedIn = "Вход не выполнен",
@@ -816,6 +820,9 @@ val StringsRu = AppStrings(
     voiceConsentAgree = "Согласен",
     voiceConsentDecline = "Отмена",
 
+    reminders = RemindersRu,
+    search = SearchRu,
+    actions = ActionsRu,
     reminderChannelName = "Ежедневные напоминания",
     reminderChannelDescription = "Ежедневные напоминания о заметках и планах",
     reminderMessages = listOf(
@@ -903,9 +910,7 @@ val StringsEn = AppStrings(
     offline = "Offline",
     speedDialChecklist = "Checklist",
     speedDialImage = "Image",
-    speedDialDrawing = "Drawing",
     speedDialVoice = "Voice note",
-    drawingComingSoon = "Drawing feature coming soon",
     voiceComingSoon = "Voice notes coming soon",
     googleAccountTitle = "Google Account",
     noAccountSignedIn = "No account signed in",
@@ -1057,6 +1062,9 @@ val StringsEn = AppStrings(
     voiceConsentAgree = "I agree",
     voiceConsentDecline = "Cancel",
 
+    reminders = RemindersEn,
+    search = SearchEn,
+    actions = ActionsEn,
     reminderChannelName = "Daily reminders",
     reminderChannelDescription = "Daily reminders to capture your thoughts and notes",
     reminderMessages = listOf(

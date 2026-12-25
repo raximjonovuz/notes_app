@@ -66,12 +66,13 @@ object AppUpdateNotifier {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
+        val s = com.example.notes.ui.i18n.LanguageManager.currentStrings(context).actions
         val notification = NotificationIcons.apply(context, NotificationCompat.Builder(context, CHANNEL_ID))
-            .setContentTitle("Ilovaning yangi versiyasi mavjud")
-            .setContentText("SmartNotes yangilandi — yangi imkoniyatlar uchun Google Play orqali yangilang.")
+            .setContentTitle(s.updateTitle)
+            .setContentText(s.updateText)
             .setStyle(
                 NotificationCompat.BigTextStyle().bigText(
-                    "SmartNotes yangilandi — yangi imkoniyatlar va tuzatishlar uchun Google Play orqali yangilang."
+                    s.updateText
                 )
             )
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)
@@ -88,18 +89,21 @@ object AppUpdateNotifier {
         }
     }
 
+    /** The channel exists only once an update was announced. */
+    fun refreshChannelName(context: Context) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        if (nm.getNotificationChannel(CHANNEL_ID) != null) ensureChannel(context)
+    }
+
     private fun ensureChannel(context: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        if (nm.getNotificationChannel(CHANNEL_ID) == null) {
-            val channel = NotificationChannel(
-                CHANNEL_ID,
-                "Ilova yangilanishlari",
-                NotificationManager.IMPORTANCE_DEFAULT
-            ).apply {
-                description = "SmartNotes yangi versiyasi chiqqanda xabar beradi"
-            }
-            nm.createNotificationChannel(channel)
-        }
+        val s = com.example.notes.ui.i18n.LanguageManager.currentStrings(context).actions
+        // Creating it again only refreshes the name and description.
+        nm.createNotificationChannel(
+            NotificationChannel(CHANNEL_ID, s.updateChannel, NotificationManager.IMPORTANCE_DEFAULT)
+                .apply { description = s.updateChannelDescription }
+        )
     }
 }

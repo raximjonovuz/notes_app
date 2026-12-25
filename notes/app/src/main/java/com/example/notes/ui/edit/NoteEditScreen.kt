@@ -272,15 +272,9 @@ fun NoteEditScreen(
         if (!inNoteSearchActive || q.isEmpty()) emptyList()
         else buildList {
             for (block in state.blocks) {
-                if (block is ContentBlock.TextBlock && block.text.isNotEmpty()) {
-                    var idx = 0
-                    while (idx < block.text.length) {
-                        val found = block.text.indexOf(q, startIndex = idx, ignoreCase = true)
-                        if (found < 0) break
-                        val end = (found + q.length).coerceAtMost(block.text.length)
-                        add(Triple(block.id, found, end))
-                        idx = end
-                    }
+                if (block is ContentBlock.TextBlock) {
+                    com.example.notes.util.NoteSearch.findAll(block.text, q)
+                        .forEach { add(Triple(block.id, it.first, it.last + 1)) }
                 }
             }
         }
@@ -548,7 +542,7 @@ fun NoteEditScreen(
                     }) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "Back",
+                            contentDescription = appStrings().back,
                             tint = onColor
                         )
                     }
@@ -608,7 +602,7 @@ fun NoteEditScreen(
                         ) {
                             Icon(
                                 imageVector = if (state.isPinned) Icons.Filled.PushPin else Icons.Outlined.PushPin,
-                                contentDescription = if (state.isPinned) "Unpin" else "Pin",
+                                contentDescription = if (state.isPinned) appStrings().unpinAction else appStrings().pinAction,
                                 tint = if (state.isPinned) MaterialTheme.colorScheme.primary else onColor.copy(alpha = 0.8f),
                                 modifier = Modifier
                                     .size(21.dp)
@@ -640,7 +634,7 @@ fun NoteEditScreen(
                         ) {
                             Icon(
                                 imageVector = if (state.isFavorite) Icons.Filled.Star else Icons.Filled.StarBorder,
-                                contentDescription = "Favorite",
+                                contentDescription = appStrings().favoriteAction,
                                 tint = if (state.isFavorite) Color(0xFFF4B400) else onColor.copy(alpha = 0.8f),
                                 modifier = Modifier
                                     .size(22.dp)
@@ -670,7 +664,7 @@ fun NoteEditScreen(
                         ) {
                             Icon(
                                 imageVector = if (hasReminder) Icons.Filled.NotificationsActive else Icons.Outlined.NotificationsNone,
-                                contentDescription = "Eslatma",
+                                contentDescription = appStrings().reminders.single,
                                 tint = when {
                                     isOverdue -> MaterialTheme.colorScheme.error
                                     hasReminder -> MaterialTheme.colorScheme.primary
@@ -689,7 +683,7 @@ fun NoteEditScreen(
                         ) {
                             Icon(
                                 imageVector = Icons.AutoMirrored.Filled.Undo,
-                                contentDescription = "Undo",
+                                contentDescription = appStrings().actions.undo,
                                 tint = if (canUndo) onColor else onColor.copy(alpha = 0.25f),
                                 modifier = Modifier.size(22.dp)
                             )
@@ -704,7 +698,7 @@ fun NoteEditScreen(
                         ) {
                             Icon(
                                 imageVector = Icons.AutoMirrored.Filled.Redo,
-                                contentDescription = "Redo",
+                                contentDescription = appStrings().actions.redo,
                                 tint = if (canRedo) onColor else onColor.copy(alpha = 0.25f),
                                 modifier = Modifier.size(22.dp)
                             )
@@ -720,7 +714,7 @@ fun NoteEditScreen(
                             ) {
                                 Icon(
                                     imageVector = Icons.Filled.MoreVert,
-                                    contentDescription = "More options",
+                                    contentDescription = appStrings().actions.moreOptions,
                                     tint = onColor.copy(alpha = 0.85f),
                                     modifier = Modifier.size(22.dp)
                                 )
@@ -740,7 +734,7 @@ fun NoteEditScreen(
                             DropdownMenuItem(
                                 text = {
                                     Text(
-                                        text = "Qayd ichida qidirish",
+                                        text = appStrings().search.inNote,
                                         style = MaterialTheme.typography.bodyMedium,
                                         fontWeight = FontWeight.Medium
                                     )
@@ -923,7 +917,7 @@ fun NoteEditScreen(
                                 Box {
                                     if (inNoteSearchQuery.isEmpty()) {
                                         Text(
-                                            text = "Qayd ichida qidirish...",
+                                            text = appStrings().search.inNoteHint,
                                             style = MaterialTheme.typography.bodyMedium,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
@@ -954,7 +948,7 @@ fun NoteEditScreen(
                         ) {
                             Icon(
                                 imageVector = Icons.Filled.KeyboardArrowUp,
-                                contentDescription = "Oldingi",
+                                contentDescription = appStrings().search.previous,
                                 modifier = Modifier.size(20.dp)
                             )
                         }
@@ -969,7 +963,7 @@ fun NoteEditScreen(
                         ) {
                             Icon(
                                 imageVector = Icons.Filled.KeyboardArrowDown,
-                                contentDescription = "Keyingi",
+                                contentDescription = appStrings().search.next,
                                 modifier = Modifier.size(20.dp)
                             )
                         }
@@ -983,7 +977,7 @@ fun NoteEditScreen(
                         ) {
                             Icon(
                                 imageVector = Icons.Filled.Close,
-                                contentDescription = "Yopish",
+                                contentDescription = appStrings().search.close,
                                 modifier = Modifier.size(18.dp)
                             )
                         }
@@ -1062,7 +1056,7 @@ fun NoteEditScreen(
                             }
                         )
                         Text(
-                            text = com.example.notes.ui.components.formatReminderLabel(activeReminderAt),
+                            text = com.example.notes.ui.components.formatReminderLabel(activeReminderAt, appStrings().reminders),
                             style = MaterialTheme.typography.labelMedium,
                             color = if (isOverdue) {
                                 MaterialTheme.colorScheme.onErrorContainer
@@ -1084,6 +1078,7 @@ fun NoteEditScreen(
                     blocks = state.blocks,
                     activeBlockId = state.activeBlockId,
                     onBlockValueChange = viewModel::onBlockValueChange,
+                    latestTextBlock = viewModel::textBlock,
                     onBlockFocused = viewModel::onBlockFocused,
                     onRemoveImage = { blockId -> viewModel.removeImageBlock(blockId) },
                     onRemoveAudio = { blockId -> viewModel.removeAudioBlock(blockId) },
@@ -1287,7 +1282,7 @@ private fun SaveStatusIndicator(saveStatus: SaveStatus) {
         is SaveStatus.Saved -> {
             Icon(
                 imageVector = Icons.Filled.CloudDone,
-                contentDescription = "Saved",
+                contentDescription = appStrings().actions.saved,
                 tint = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.size(20.dp)
             )
@@ -1295,7 +1290,7 @@ private fun SaveStatusIndicator(saveStatus: SaveStatus) {
         is SaveStatus.Failed -> {
             Icon(
                 imageVector = Icons.Filled.Warning,
-                contentDescription = "Save failed: ${saveStatus.message}",
+                contentDescription = appStrings().saveFailedMessage(saveStatus.message),
                 tint = MaterialTheme.colorScheme.error,
                 modifier = Modifier.size(20.dp)
             )
@@ -1349,12 +1344,12 @@ private fun EditorToolbar(
             verticalAlignment = Alignment.CenterVertically
         ) {
             FloatingToolbarButton(
-                tooltip = "Rasm qo'shish",
+                tooltip = appStrings().actions.addImage,
                 onClick = onAddImage
             ) {
                 Icon(
                     imageVector = Icons.Filled.Image,
-                    contentDescription = "Rasm qo'shish",
+                    contentDescription = appStrings().actions.addImage,
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.size(19.dp)
                 )
@@ -1376,12 +1371,12 @@ private fun EditorToolbar(
 
             // Background / Highlight color button
             FloatingToolbarButton(
-                tooltip = "Fon rangi",
+                tooltip = appStrings().actions.backgroundColor,
                 onClick = onBackgroundColorClick
             ) {
                 Icon(
                     imageVector = Icons.Filled.FormatColorFill,
-                    contentDescription = "Fon rangi",
+                    contentDescription = appStrings().actions.backgroundColor,
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.size(19.dp)
                 )
@@ -1394,7 +1389,7 @@ private fun EditorToolbar(
                 MaterialTheme.colorScheme.onSurface
             }
             FloatingToolbarButton(
-                tooltip = "Matn rangi",
+                tooltip = appStrings().actions.textColor,
                 onClick = onShowTextColorPicker
             ) {
                 Column(
@@ -1422,49 +1417,49 @@ private fun EditorToolbar(
 
             // Formatting buttons — light blue rounded-square active state (Notion / Google Docs style)
             FloatingToolbarButton(
-                tooltip = "Qalin (Bold)",
+                tooltip = appStrings().actions.bold,
                 active = isBoldActive,
                 onClick = onBoldClick
             ) {
                 Icon(
                     imageVector = Icons.Filled.FormatBold,
-                    contentDescription = "Bold",
+                    contentDescription = appStrings().actions.bold,
                     tint = if (isBoldActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.size(20.dp)
                 )
             }
             FloatingToolbarButton(
-                tooltip = "Qiya (Italic)",
+                tooltip = appStrings().actions.italic,
                 active = isItalicActive,
                 onClick = onItalicClick
             ) {
                 Icon(
                     imageVector = Icons.Filled.FormatItalic,
-                    contentDescription = "Italic",
+                    contentDescription = appStrings().actions.italic,
                     tint = if (isItalicActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.size(20.dp)
                 )
             }
             FloatingToolbarButton(
-                tooltip = "Tagiga chizish",
+                tooltip = appStrings().actions.underline,
                 active = isUnderlineActive,
                 onClick = onUnderlineClick
             ) {
                 Icon(
                     imageVector = Icons.Filled.FormatUnderlined,
-                    contentDescription = "Underline",
+                    contentDescription = appStrings().actions.underline,
                     tint = if (isUnderlineActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.size(20.dp)
                 )
             }
             FloatingToolbarButton(
-                tooltip = "Ustidan chizish",
+                tooltip = appStrings().actions.strikethrough,
                 active = isStrikethroughActive,
                 onClick = onStrikethroughClick
             ) {
                 Icon(
                     imageVector = Icons.Filled.FormatStrikethrough,
-                    contentDescription = "Strikethrough",
+                    contentDescription = appStrings().actions.strikethrough,
                     tint = if (isStrikethroughActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.size(20.dp)
                 )
@@ -1547,7 +1542,7 @@ private fun EditorToolbar(
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Text(
-                            text = "Shrift o'lchami",
+                            text = appStrings().actions.fontSize,
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
@@ -1595,13 +1590,13 @@ private fun EditorToolbar(
             ToolbarDivider()
 
             FloatingToolbarButton(
-                tooltip = "Ro'yxat (Checklist)",
+                tooltip = appStrings().actions.checklist,
                 active = isChecklistActive,
                 onClick = onToggleChecklist
             ) {
                 Icon(
                     imageVector = Icons.Filled.CheckBox,
-                    contentDescription = "Checklist",
+                    contentDescription = appStrings().actions.checklist,
                     tint = if (isChecklistActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.size(19.dp)
                 )
@@ -1685,6 +1680,8 @@ private fun BlocksEditor(
     blocks: List<ContentBlock>,
     activeBlockId: String?,
     onBlockValueChange: (blockId: String, newValue: TextFieldValue) -> Unit,
+    /** The block as stored now; [blocks] may be a frame older. */
+    latestTextBlock: (blockId: String) -> ContentBlock.TextBlock?,
     onBlockFocused: (blockId: String) -> Unit,
     onRemoveImage: (blockId: String) -> Unit,
     onRemoveAudio: (blockId: String) -> Unit = {},
@@ -1740,10 +1737,12 @@ private fun BlocksEditor(
                             TextRange(activeMatch.second, activeMatch.third)
                         } else null
                         RichTextBlockEditor(
+                            blockId = block.id,
                             value = block.value,
                             paragraphs = paragraphs,
                             spans = spans,
                             onValueChange = { v -> onBlockValueChange(block.id, v) },
+                            latest = { latestTextBlock(block.id)?.value },
                             placeholder = s.typeHerePlaceholder,
                             onBlockFocused = { onBlockFocused(block.id) },
                             focusRequester = if (autoFocusFirstBlock && idx == 0) autoFocusRequester else null,
@@ -1755,6 +1754,7 @@ private fun BlocksEditor(
                             block = block,
                             activeBlockId = activeBlockId,
                             onValueChange = { v -> onBlockValueChange(block.id, v) },
+                            latest = { latestTextBlock(block.id)?.value },
                             onBlockFocused = { onBlockFocused(block.id) },
                             focusRequester = if (autoFocusFirstBlock && idx == 0) autoFocusRequester else null
                         )
@@ -1763,6 +1763,7 @@ private fun BlocksEditor(
                             block = block,
                             activeBlockId = activeBlockId,
                             onValueChange = { v -> onBlockValueChange(block.id, v) },
+                            latest = { latestTextBlock(block.id)?.value },
                             onBlockFocused = { onBlockFocused(block.id) },
                             focusRequester = if (autoFocusFirstBlock && idx == 0) autoFocusRequester else null
                         )
@@ -1771,6 +1772,7 @@ private fun BlocksEditor(
                             block = block,
                             activeBlockId = activeBlockId,
                             onValueChange = { v -> onBlockValueChange(block.id, v) },
+                            latest = { latestTextBlock(block.id)?.value },
                             onBlockFocused = { onBlockFocused(block.id) },
                             focusRequester = if (autoFocusFirstBlock && idx == 0) autoFocusRequester else null
                         )
@@ -1823,6 +1825,7 @@ private fun TextBlockEditor(
     block: ContentBlock.TextBlock,
     activeBlockId: String?,
     onValueChange: (TextFieldValue) -> Unit,
+    latest: () -> TextFieldValue?,
     onBlockFocused: () -> Unit,
     focusRequester: FocusRequester?
 ) {
@@ -1831,28 +1834,18 @@ private fun TextBlockEditor(
         richTextVisualTransformation(block.styleRanges, block.fontSizesByLine)
     }
 
-    // BUG FIX: track the block's value locally so we can react to cursor-only
-    // changes that don't trigger onValueChange on older Compose BOMs.
-    var localValue by remember(block.id) { mutableStateOf(block.value) }
-
-    // Sync external changes (undo/redo, programmatic) back into localValue.
-    LaunchedEffect(block.value) {
-        if (block.value.text != localValue.text || block.value.selection != localValue.selection) {
-            localValue = block.value
-        }
-    }
+    val field = rememberEditorFieldState(block.id, block.value, latest)
 
     BasicTextField(
-        value = localValue,
+        value = field.value,
         onValueChange = { newValue ->
-            val oldSel = localValue.selection
+            val oldSel = field.value.selection
             val newSel = newValue.selection
             // Only treat as a "selection-only" update if the text didn't
             // change but the cursor moved; in that case still forward so
             // the toolbar active-state queries hit the right position.
-            val selectionOnly = newValue.text == localValue.text && newSel != oldSel
-            localValue = newValue
-            onValueChange(newValue)
+            val selectionOnly = newValue.text == field.value.text && newSel != oldSel
+            field.edit(newValue, onValueChange, latest)
             // Defensive: even on BOMs where onValueChange already covers
             // selection, emit again at the cursor position with the same
             // text so the ViewModel never falls behind the cursor.
@@ -1914,6 +1907,7 @@ private fun ListBlockEditor(
     block: ContentBlock.TextBlock,
     activeBlockId: String?,
     onValueChange: (TextFieldValue) -> Unit,
+    latest: () -> TextFieldValue?,
     onBlockFocused: () -> Unit,
     focusRequester: FocusRequester?
 ) {
@@ -1921,6 +1915,7 @@ private fun ListBlockEditor(
     val transformation = remember(block.styleRanges, block.fontSizesByLine) {
         richTextVisualTransformation(block.styleRanges, block.fontSizesByLine)
     }
+    val field = rememberEditorFieldState(block.id, block.value, latest)
     val lines = block.text.split('\n')
     val density = LocalDensity.current
     // FIX: bullets / numbers used to sit in a Column with a fixed 2dp
@@ -1976,8 +1971,8 @@ private fun ListBlockEditor(
             }
         }
         BasicTextField(
-            value = block.value,
-            onValueChange = onValueChange,
+            value = field.value,
+            onValueChange = { field.edit(it, onValueChange, latest) },
             onTextLayout = { layout = it },
             textStyle = baseStyle.copy(
                 color = MaterialTheme.colorScheme.onSurface
@@ -2088,21 +2083,20 @@ private fun ChecklistBlockEditor(
     block: ContentBlock.TextBlock,
     activeBlockId: String?,
     onValueChange: (TextFieldValue) -> Unit,
+    latest: () -> TextFieldValue?,
     onBlockFocused: () -> Unit,
     focusRequester: FocusRequester?
 ) {
-    android.util.Log.d("CHECKLIST_FLOW", "ChecklistBlockEditor recompose: block.text='${block.text}'")
     var itemsState by remember(block.id) { mutableStateOf(parseItems(block.text)) }
     var pendingFocus by remember { mutableStateOf<PendingFocus?>(null) }
     var lastSplitTime by remember { mutableStateOf(0L) }
 
     // Toolbar (toggleChecklist) or undo/redo changed block.text from outside -> re-parse.
     LaunchedEffect(block.text) {
-        val serialized = serializeItems(itemsState)
-        android.util.Log.d("CHECKLIST_FLOW", "LaunchedEffect: block.text='${block.text}' serialized='$serialized'")
-        if (serialized != block.text) {
-            itemsState = parseItems(block.text, previous = itemsState)
-            android.util.Log.d("CHECKLIST_FLOW", "LaunchedEffect: re-parsed itemsState.size=${itemsState.size}")
+        // block.text may be older than what was just typed, see rememberEditorFieldState.
+        val stored = latest()?.text ?: block.text
+        if (serializeItems(itemsState) != stored) {
+            itemsState = parseItems(stored, previous = itemsState)
         }
     }
 
@@ -2118,7 +2112,6 @@ private fun ChecklistBlockEditor(
     ) {
         itemsState = updated
         val text = serializeItems(updated)
-        android.util.Log.d("CHECKLIST_FLOW", "commitUpdate: updated.size=${updated.size} text='$text'")
         val sel = TextRange(selection.start.coerceIn(0, text.length), selection.end.coerceIn(0, text.length))
         onValueChange(
             TextFieldValue(
@@ -2153,6 +2146,7 @@ private fun ChecklistBlockEditor(
                 )
                 ChecklistLineRow(
                     item = item,
+                    latestText = { itemsState.firstOrNull { it.id == item.id }?.text },
                     isOnlyLine = isOnly,
                     isLastLine = isLast,
                     baseStyle = rowStyle,
@@ -2162,7 +2156,6 @@ private fun ChecklistBlockEditor(
                     onFocusConsumed = { if (pendingFocus?.itemId == item.id) pendingFocus = null },
                     onCheckedChange = {
                         val working = itemsState.toMutableList()
-                        android.util.Log.d("CHECKLIST_FLOW", "onCheckedChange: lineIdx=$lineIdx oldDone=${working.getOrNull(lineIdx)?.done}")
                         if (lineIdx in working.indices) {
                             working[lineIdx] = working[lineIdx].copy(done = !working[lineIdx].done)
                             // "- [ ] " and "- [x] " have the same length -> caret offsets stay valid.
@@ -2171,7 +2164,6 @@ private fun ChecklistBlockEditor(
                     },
                     onTextChange = { newText, localSel, composing ->
                         val working = itemsState.toMutableList()
-                        android.util.Log.d("CHECKLIST_FLOW", "onTextChange: lineIdx=$lineIdx newText='$newText'")
                         if (lineIdx in working.indices) {
                             working[lineIdx] = working[lineIdx].copy(text = newText)
                             commitUpdate(working, rowSelection(working, lineIdx, localSel), composing)
@@ -2186,12 +2178,10 @@ private fun ChecklistBlockEditor(
                     onSplitAndAddLine = { beforeNewline, afterNewline ->
                         val now = System.currentTimeMillis()
                         if (now - lastSplitTime < 300L) {
-                            android.util.Log.d("CHECKLIST_FLOW", "onSplitAndAddLine debounced: ignored duplicate within ${now - lastSplitTime}ms")
                             return@ChecklistLineRow
                         }
                         lastSplitTime = now
                         val working = itemsState.toMutableList()
-                        android.util.Log.d("CHECKLIST_FLOW", "onSplitAndAddLine: lineIdx=$lineIdx before='$beforeNewline' after='$afterNewline'")
                         if (lineIdx in working.indices) {
                             val hasBox = working[lineIdx].hasCheckbox
                             working[lineIdx] = working[lineIdx].copy(text = beforeNewline)
@@ -2243,6 +2233,7 @@ private fun ChecklistBlockEditor(
 @Composable
 private fun ChecklistLineRow(
     item: ChecklistItemState,
+    latestText: () -> String?,
     isOnlyLine: Boolean,
     isLastLine: Boolean,
     baseStyle: TextStyle,
@@ -2279,9 +2270,10 @@ private fun ChecklistLineRow(
 
     // Text changed from outside (undo/redo, toolbar) -> keep the caret if possible.
     LaunchedEffect(item.text) {
-        if (localValue.text != item.text) {
-            val cursor = localValue.selection.start.coerceAtMost(item.text.length)
-            localValue = TextFieldValue(text = item.text, selection = TextRange(cursor))
+        val stored = latestText() ?: item.text
+        if (localValue.text != stored) {
+            val cursor = localValue.selection.start.coerceAtMost(stored.length)
+            localValue = TextFieldValue(text = stored, selection = TextRange(cursor))
         }
     }
 
@@ -2446,7 +2438,7 @@ private fun InlineImage(
             if (bitmap != null) {
                 Image(
                     bitmap = bitmap,
-                    contentDescription = "Note image",
+                    contentDescription = appStrings().imageSingular,
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(220.dp),
@@ -2479,7 +2471,7 @@ private fun InlineImage(
             ) {
                 Icon(
                     imageVector = Icons.Filled.Close,
-                    contentDescription = "Remove image",
+                    contentDescription = appStrings().actions.removeImage,
                     tint = Color.White,
                     modifier = Modifier.size(16.dp)
                 )
@@ -2580,7 +2572,7 @@ private fun FullScreenImageViewer(
             if (bitmap != null) {
                 Image(
                     bitmap = bitmap,
-                    contentDescription = "Full screen image",
+                    contentDescription = appStrings().actions.fullScreenImage,
                     modifier = Modifier
                         .fillMaxSize()
                         .clickable(onClick = onClose),
@@ -2612,7 +2604,7 @@ private fun FullScreenImageViewer(
             ) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                    contentDescription = "Back",
+                    contentDescription = appStrings().back,
                     tint = Color.White
                 )
             }
@@ -2731,7 +2723,7 @@ private fun ColorSwatch(
                 val onColor = if (isLight(color)) Color(0xFF0B2B26) else Color(0xFFDAF1DE)
                 Icon(
                     imageVector = Icons.Filled.Check,
-                    contentDescription = "Selected",
+                    contentDescription = appStrings().actions.selected,
                     tint = onColor,
                     modifier = Modifier.size(22.dp)
                 )
@@ -2876,9 +2868,9 @@ private fun NoteDetailsBottomSheet(
             ) {
                 DetailInfoRow(
                     icon = Icons.Filled.NotificationsActive,
-                    label = "Eslatma",
+                    label = s.reminders.single,
                     value = state.reminderAt?.let {
-                        com.example.notes.ui.components.formatReminderLabel(it)
+                        com.example.notes.ui.components.formatReminderLabel(it, s.reminders)
                     } ?: s.notSetValue
                 )
             }

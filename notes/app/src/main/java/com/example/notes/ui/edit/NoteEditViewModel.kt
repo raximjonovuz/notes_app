@@ -497,6 +497,10 @@ class NoteEditViewModel(
 
     /* ---------- Block editing ---------- */
 
+    /** The text block as it is right now, not as last drawn. */
+    fun textBlock(blockId: String): ContentBlock.TextBlock? =
+        _state.value.blocks.firstOrNull { it.id == blockId } as? ContentBlock.TextBlock
+
     fun onBlockValueChange(blockId: String, newValue: TextFieldValue) {
         val current = _state.value
         val targetBlock = current.blocks.firstOrNull { it.id == blockId } as? ContentBlock.TextBlock
@@ -1512,6 +1516,15 @@ class NoteEditViewModel(
                         }
                         val lastTextBlock = current.blocks.lastOrNull { it is ContentBlock.TextBlock }
                             as? ContentBlock.TextBlock
+                        // Not changed in this editor: keep the stored reminder. It may
+                        // have been marked done, or moved to the next day, since.
+                        val storedReminder = existing?.takeIf {
+                            savedSnapshot?.let { saved ->
+                                saved.reminderAt == current.reminderAt &&
+                                    saved.reminderRepeat == current.reminderRepeat &&
+                                    saved.reminderAlertMode == current.reminderAlertMode
+                            } == true
+                        }
                         val merged = (existing
                             ?: NoteEntity(id = current.id, createdAt = now, updatedAt = now)
                             ).copy(
@@ -1523,9 +1536,9 @@ class NoteEditViewModel(
                             imageUris = joinImageUris(extractUrisFromContent(serializedContent)),
                             isPinned = current.isPinned,
                             isFavorite = current.isFavorite,
-                            reminderAt = current.reminderAt,
-                            reminderRepeat = current.reminderRepeat,
-                            reminderAlertMode = current.reminderAlertMode
+                            reminderAt = if (storedReminder != null) storedReminder.reminderAt else current.reminderAt,
+                            reminderRepeat = (storedReminder?.reminderRepeat ?: current.reminderRepeat),
+                            reminderAlertMode = (storedReminder?.reminderAlertMode ?: current.reminderAlertMode)
                         )
                         saved = repository.updateNoteIfContent(merged, existing?.content ?: "")
                     }

@@ -2,6 +2,7 @@ package com.example.notes.alarm
 
 import android.content.Context
 import androidx.core.content.edit
+import com.example.notes.data.local.AuthStore
 import com.example.notes.data.local.NoteDao
 import com.example.notes.data.local.NoteEntity
 import com.example.notes.notification.NoteNotificationHelper
@@ -55,8 +56,11 @@ object ReminderLog {
 /**
  * Puts every reminder back into AlarmManager. Alarms are lost on reboot and
  * when the app is force-stopped (some phones do that on their own), so this
- * runs on every app start as well as on system events. Scheduling the same
- * reminder twice replaces the first one.
+ * runs on every app start as well as on system events and when the account
+ * changes. Scheduling the same reminder twice replaces the first one.
+ *
+ * Only the signed-in account's reminders ring. Another account's notes stay in
+ * the database after sign-out, but must not appear in notifications.
  */
 object ReminderRescheduler {
 
@@ -69,8 +73,14 @@ object ReminderRescheduler {
         val oldZone = TimeZone.getTimeZone(ReminderLog.swapZone(context, zone.id))
         val snoozes = ReminderLog.snoozes(context)
 
+        val activeUser = AuthStore.getActive(context)?.userId ?: 0
+
         val notes = dao.getNotesWithActiveReminders()
         for (note in notes) {
+            if (!note.belongsTo(activeUser)) {
+                silence(context, scheduler, note.id)
+                continue
+            }
             val stored = note.reminderAt ?: continue
             val repeats = note.reminderRepeat != NoteAlarmScheduler.REPEAT_NONE
             // "Every day at 08:00" means 08:00 where the user is now.
@@ -98,11 +108,21 @@ object ReminderRescheduler {
             val note = dao.getNoteById(noteId)
             if (note == null || !note.isLive || note.isTrashed) {
                 ReminderLog.clearSnooze(context, noteId)
+            } else if (!note.belongsTo(activeUser)) {
+                silence(context, scheduler, noteId)
             } else {
                 // A snooze that passed while the phone was off fires right away.
                 scheduler.scheduleSnoozeAt(noteId, maxOf(at, now + 1_000L), note.reminderAlertMode)
             }
         }
+    }
+
+    /** User 0 is a guest; right after sign-in those notes are about to move to the account. */
+    private fun NoteEntity.belongsTo(activeUser: Int) = userId == activeUser || userId == 0
+
+    private fun silence(context: Context, scheduler: NoteAlarmScheduler, noteId: Long) {
+        scheduler.cancelReminder(noteId)
+        NoteNotificationHelper.cancelNotification(context, noteId)
     }
 
     private suspend fun saveTrigger(dao: NoteDao, note: NoteEntity, trigger: Long) =

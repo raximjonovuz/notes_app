@@ -272,6 +272,9 @@ class NotesSyncRepository(
             return@withContext SyncOutcome.Skipped
         }
         return@withContext syncMutex.withLock {
+            // Notes written as a guest belong to this account from now on; claim
+            // them here too, so this very sync uploads them.
+            noteDao.migrateAnonymousNotesToUser(userId)
             renewSessionIfOld()
             val pullResult = runPull(userId)
             if (pullResult is SyncOutcome.Unauthorized || pullResult is SyncOutcome.Failed) {

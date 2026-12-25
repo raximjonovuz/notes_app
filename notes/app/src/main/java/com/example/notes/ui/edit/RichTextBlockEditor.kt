@@ -8,11 +8,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -102,12 +98,10 @@ fun v3VisualTransformation(
 
         // 3. Apply in-note search highlights (all matches + active current match)
         val q = searchQuery.trim()
-        if (q.isNotEmpty() && rawStr.isNotEmpty()) {
-            var idx = 0
-            while (idx < rawStr.length) {
-                val found = rawStr.indexOf(q, startIndex = idx, ignoreCase = true)
-                if (found < 0) break
-                val end = (found + q.length).coerceAtMost(rawStr.length)
+        if (q.isNotEmpty()) {
+            for (match in com.example.notes.util.NoteSearch.findAll(rawStr, q)) {
+                val found = match.first
+                val end = match.last + 1
                 val isCurrent = activeMatchRange != null &&
                     activeMatchRange.start == found &&
                     activeMatchRange.end == end
@@ -120,7 +114,6 @@ fun v3VisualTransformation(
                     found,
                     end
                 )
-                idx = end
             }
         }
     }
@@ -142,10 +135,12 @@ private fun colorForKey(key: String): Color = when (key.lowercase()) {
 
 @Composable
 fun RichTextBlockEditor(
+    blockId: String,
     value: TextFieldValue,
     paragraphs: List<ParagraphRun>,
     spans: List<CharSpan>,
     onValueChange: (TextFieldValue) -> Unit,
+    latest: () -> TextFieldValue?,
     modifier: Modifier = Modifier,
     placeholder: String = "Type here...",
     onBlockFocused: () -> Unit = {},
@@ -154,26 +149,18 @@ fun RichTextBlockEditor(
     activeMatchRange: TextRange? = null
 ) {
     val textColor = MaterialTheme.colorScheme.onSurface
+    val field = rememberEditorFieldState(blockId, value, latest)
     val visualTransformation = remember(value.text, paragraphs, spans, textColor, searchQuery, activeMatchRange) {
         v3VisualTransformation(value.text, paragraphs, spans, textColor, searchQuery, activeMatchRange)
     }
 
-    var localValue by remember { mutableStateOf(value) }
-
-    LaunchedEffect(value) {
-        if (value.text != localValue.text || value.selection != localValue.selection) {
-            localValue = value
-        }
-    }
-
     BasicTextField(
-        value = localValue,
+        value = field.value,
         onValueChange = { newValue ->
-            val oldSel = localValue.selection
+            val oldSel = field.value.selection
             val newSel = newValue.selection
-            val selectionOnly = newValue.text == localValue.text && newSel != oldSel
-            localValue = newValue
-            onValueChange(newValue)
+            val selectionOnly = newValue.text == field.value.text && newSel != oldSel
+            field.edit(newValue, onValueChange, latest)
             if (selectionOnly) {
                 onBlockFocused()
             }
@@ -203,7 +190,7 @@ fun RichTextBlockEditor(
         ),
         decorationBox = { inner ->
             Box(modifier = Modifier.fillMaxWidth()) {
-                if (localValue.text.isEmpty()) {
+                if (field.value.text.isEmpty()) {
                     Text(
                         text = placeholder,
                         style = MaterialTheme.typography.bodyLarge.copy(

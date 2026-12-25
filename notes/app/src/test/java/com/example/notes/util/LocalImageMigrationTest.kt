@@ -830,15 +830,9 @@ class LocalImageMigrationTest {
                 it.userId == userId && !it.isTrashed && it.deletedAt == null
             })
         override suspend fun getNoteById(id: Long) = getRowById(id)
-        override fun searchNotes(query: String, userId: Int) =
-            kotlinx.coroutines.flow.flowOf(emptyList<NoteEntity>())
         override fun getFavoriteNotes(userId: Int) =
             kotlinx.coroutines.flow.flowOf(emptyList<NoteEntity>())
-        override fun searchFavoriteNotes(query: String, userId: Int) =
-            kotlinx.coroutines.flow.flowOf(emptyList<NoteEntity>())
         override fun getTrashedNotes(userId: Int) =
-            kotlinx.coroutines.flow.flowOf(emptyList<NoteEntity>())
-        override fun searchTrashedNotes(query: String, userId: Int) =
             kotlinx.coroutines.flow.flowOf(emptyList<NoteEntity>())
         override fun getNoteCount(userId: Int) = kotlinx.coroutines.flow.flowOf(0)
         override fun getFavoriteCount(userId: Int) = kotlinx.coroutines.flow.flowOf(0)
@@ -866,7 +860,6 @@ class LocalImageMigrationTest {
         }
         override suspend fun migrateAnonymousNotesToUser(userId: Int) = 0
         override fun getReminderNotes(userId: Int) = kotlinx.coroutines.flow.flowOf(emptyList<NoteEntity>())
-        override fun searchReminderNotes(query: String, userId: Int) = kotlinx.coroutines.flow.flowOf(emptyList<NoteEntity>())
         override fun getReminderCount(userId: Int) = kotlinx.coroutines.flow.flowOf(0)
         override suspend fun deleteAllForUser(userId: Int) { rows.removeAll { it.userId == userId } }
         override suspend fun getNotesWithActiveReminders() = emptyList<NoteEntity>()

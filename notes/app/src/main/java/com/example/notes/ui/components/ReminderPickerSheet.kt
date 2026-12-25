@@ -67,6 +67,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.notes.alarm.NoteAlarmScheduler
+import com.example.notes.ui.i18n.LanguageManager
+import com.example.notes.ui.i18n.ReminderStrings
+import com.example.notes.ui.i18n.appStrings
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
@@ -74,11 +77,6 @@ import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 import kotlin.math.abs
-
-private val UZ_MONTH_NAMES = listOf(
-    "Yanvar", "Fevral", "Mart", "Aprel", "May", "Iyun",
-    "Iyul", "Avgust", "Sentabr", "Oktabr", "Noyabr", "Dekabr"
-)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -90,6 +88,7 @@ fun ReminderPickerSheet(
     onSave: (reminderAt: Long, repeat: String, alertMode: String) -> Unit,
     onRemove: () -> Unit
 ) {
+    val s = appStrings().reminders
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     val initialCal = remember(initialReminderAt) {
@@ -119,8 +118,8 @@ fun ReminderPickerSheet(
     var optionsMenuExpanded by remember { mutableStateOf(false) }
 
     val repeatLabel = when (repeat) {
-        NoteAlarmScheduler.REPEAT_DAILY -> "Har kuni"
-        NoteAlarmScheduler.REPEAT_WEEKLY -> "Har hafta"
+        NoteAlarmScheduler.REPEAT_DAILY -> s.daily
+        NoteAlarmScheduler.REPEAT_WEEKLY -> s.weekly
         else -> null
     }
     val isAlarmMode = alertMode == NoteAlarmScheduler.ALERT_ALARM
@@ -151,14 +150,14 @@ fun ReminderPickerSheet(
                 .padding(bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            // Header row: "Eslatma qo'shish" + overflow settings menu (Bildirishnoma / Budulnik / Takrorlanish)
+            // Header row: title + overflow menu (alert type, repeat)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "Eslatma qo'shish",
+                    text = s.pickerTitle,
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.SemiBold
                 )
@@ -167,7 +166,7 @@ fun ReminderPickerSheet(
                     IconButton(onClick = { optionsMenuExpanded = true }) {
                         Icon(
                             imageVector = Icons.Filled.MoreVert,
-                            contentDescription = "Eslatma sozlamalari"
+                            contentDescription = s.options
                         )
                     }
                     DropdownMenu(
@@ -175,13 +174,13 @@ fun ReminderPickerSheet(
                         onDismissRequest = { optionsMenuExpanded = false }
                     ) {
                         Text(
-                            text = "Ogohlantirish turi",
+                            text = s.alertType,
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
                         )
                         DropdownMenuItem(
-                            text = { Text("Bildirishnoma") },
+                            text = { Text(s.notification) },
                             leadingIcon = {
                                 Icon(Icons.Filled.NotificationsActive, contentDescription = null, modifier = Modifier.size(18.dp))
                             },
@@ -194,7 +193,7 @@ fun ReminderPickerSheet(
                             }
                         )
                         DropdownMenuItem(
-                            text = { Text("Budulnik") },
+                            text = { Text(s.alarm) },
                             leadingIcon = {
                                 Icon(Icons.Filled.Alarm, contentDescription = null, modifier = Modifier.size(18.dp))
                             },
@@ -210,15 +209,15 @@ fun ReminderPickerSheet(
                         HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
 
                         Text(
-                            text = "Takrorlanish",
+                            text = s.repeat,
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
                         )
                         val repeatOptions = listOf(
-                            NoteAlarmScheduler.REPEAT_NONE to "Bir marta",
-                            NoteAlarmScheduler.REPEAT_DAILY to "Har kuni",
-                            NoteAlarmScheduler.REPEAT_WEEKLY to "Har hafta"
+                            NoteAlarmScheduler.REPEAT_NONE to s.once,
+                            NoteAlarmScheduler.REPEAT_DAILY to s.daily,
+                            NoteAlarmScheduler.REPEAT_WEEKLY to s.weekly
                         )
                         repeatOptions.forEach { (key, label) ->
                             DropdownMenuItem(
@@ -268,7 +267,7 @@ fun ReminderPickerSheet(
                 ) {
                     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
-                            text = "$selectedDay ${UZ_MONTH_NAMES[selectedMonth]} $selectedYear",
+                            text = "$selectedDay ${s.monthsInDate[selectedMonth]} $selectedYear",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.SemiBold,
                             color = bannerContentColor
@@ -285,7 +284,7 @@ fun ReminderPickerSheet(
                             )
                             Text(
                                 text = buildString {
-                                    append(if (isAlarmMode) "Budulnik" else "Bildirishnoma")
+                                    append(if (isAlarmMode) s.alarm else s.notification)
                                     if (repeatLabel != null) {
                                         append(" • ")
                                         append(repeatLabel)
@@ -364,7 +363,7 @@ fun ReminderPickerSheet(
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(Modifier.width(6.dp))
-                        Text("O'chirish")
+                        Text(s.remove)
                     }
                 }
                 Button(
@@ -388,7 +387,7 @@ fun ReminderPickerSheet(
                     },
                     modifier = Modifier.weight(1f)
                 ) {
-                    Text("Saqlash")
+                    Text(appStrings().save)
                 }
             }
         }
@@ -406,7 +405,8 @@ private fun CompactCalendarPicker(
     onNextMonth: () -> Unit,
     onSelectDay: (Int, Int, Int) -> Unit
 ) {
-    val dayHeaders = listOf("Du", "Se", "Ch", "Pa", "Ju", "Sh", "Ya")
+    val s = appStrings().reminders
+    val dayHeaders = s.weekdays
 
     val today = remember { Calendar.getInstance() }
     val firstOfMonth = remember(displayYear, displayMonth) {
@@ -431,15 +431,15 @@ private fun CompactCalendarPicker(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 IconButton(onClick = onPrevMonth, modifier = Modifier.size(34.dp)) {
-                    Icon(Icons.Filled.ChevronLeft, contentDescription = "Oldingi oy")
+                    Icon(Icons.Filled.ChevronLeft, contentDescription = s.previousMonth)
                 }
                 Text(
-                    text = "${UZ_MONTH_NAMES[displayMonth]} $displayYear",
+                    text = "${s.months[displayMonth]} $displayYear",
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold
                 )
                 IconButton(onClick = onNextMonth, modifier = Modifier.size(34.dp)) {
-                    Icon(Icons.Filled.ChevronRight, contentDescription = "Keyingi oy")
+                    Icon(Icons.Filled.ChevronRight, contentDescription = s.nextMonth)
                 }
             }
 
@@ -702,20 +702,22 @@ private fun LoopingDrumColumn(
 }
 
 /** Human-readable short reminder badge text (e.g. "Bugun, 20:00" or "12 Dek, 09:30"). */
-fun formatReminderLabel(reminderAt: Long): String {
+fun formatReminderLabel(reminderAt: Long, strings: ReminderStrings): String {
     val now = Calendar.getInstance()
     val target = Calendar.getInstance().apply { timeInMillis = reminderAt }
-    val timeFmt = SimpleDateFormat("HH:mm", Locale.getDefault())
+    val locale = LanguageManager.currentLocale
+    val timeFmt = SimpleDateFormat("HH:mm", locale)
     val timeStr = timeFmt.format(Date(reminderAt))
 
-    val sameYear = now.get(Calendar.YEAR) == target.get(Calendar.YEAR)
-    val dayDiff = target.get(Calendar.DAY_OF_YEAR) - now.get(Calendar.DAY_OF_YEAR)
+    fun sameDay(a: Calendar, b: Calendar) =
+        a.get(Calendar.YEAR) == b.get(Calendar.YEAR) && a.get(Calendar.DAY_OF_YEAR) == b.get(Calendar.DAY_OF_YEAR)
+    val tomorrow = (now.clone() as Calendar).apply { add(Calendar.DAY_OF_YEAR, 1) }
 
     return when {
-        sameYear && dayDiff == 0 -> "Bugun, $timeStr"
-        sameYear && dayDiff == 1 -> "Ertaga, $timeStr"
+        sameDay(target, now) -> "${strings.today}, $timeStr"
+        sameDay(target, tomorrow) -> "${strings.tomorrow}, $timeStr"
         else -> {
-            val dateFmt = SimpleDateFormat("d MMM, HH:mm", Locale.getDefault())
+            val dateFmt = SimpleDateFormat("d MMM, HH:mm", locale)
             dateFmt.format(Date(reminderAt))
         }
     }

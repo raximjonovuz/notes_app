@@ -1097,15 +1097,9 @@ class NotesSyncRepositorySyncTest {
                 rows.filter { it.userId == userId && !it.isTrashed && it.deletedAt == null }
             )
         override suspend fun getNoteById(id: Long): NoteEntity? = getRowById(id)
-        override fun searchNotes(query: String, userId: Int): Flow<List<NoteEntity>> =
-            MutableStateFlow(emptyList())
         override fun getFavoriteNotes(userId: Int): Flow<List<NoteEntity>> =
             MutableStateFlow(emptyList())
-        override fun searchFavoriteNotes(query: String, userId: Int): Flow<List<NoteEntity>> =
-            MutableStateFlow(emptyList())
         override fun getTrashedNotes(userId: Int): Flow<List<NoteEntity>> =
-            MutableStateFlow(emptyList())
-        override fun searchTrashedNotes(query: String, userId: Int): Flow<List<NoteEntity>> =
             MutableStateFlow(emptyList())
         override fun getNoteCount(userId: Int): Flow<Int> = MutableStateFlow(0)
         override fun getFavoriteCount(userId: Int): Flow<Int> = MutableStateFlow(0)
@@ -1160,7 +1154,6 @@ class NotesSyncRepositorySyncTest {
             if (idx >= 0) rows[idx] = rows[idx].copy(content = newContent)
         }
         override fun getReminderNotes(userId: Int): Flow<List<NoteEntity>> = MutableStateFlow(emptyList())
-        override fun searchReminderNotes(query: String, userId: Int): Flow<List<NoteEntity>> = MutableStateFlow(emptyList())
         override fun getReminderCount(userId: Int): Flow<Int> = MutableStateFlow(0)
         override suspend fun deleteAllForUser(userId: Int) { rows.removeAll { it.userId == userId } }
         override suspend fun getNotesWithActiveReminders(): List<NoteEntity> = emptyList()

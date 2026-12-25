@@ -680,7 +680,7 @@ fun AnimatedLoginFlow(
                                 IconButton(onClick = { viewModel.removeAccount(session.email) }) {
                                     Icon(
                                         imageVector = Icons.Default.Email,
-                                        contentDescription = "Remove",
+                                        contentDescription = appStrings().actions.removeAccount,
                                         tint = Color(0xFF8E919A),
                                         modifier = Modifier.size(18.dp)
                                     )
