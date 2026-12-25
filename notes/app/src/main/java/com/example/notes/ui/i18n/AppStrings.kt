@@ -76,6 +76,8 @@ object LanguageManager {
         // Channel names are shown in the phone's settings.
         com.example.notes.notification.NoteNotificationHelper.ensureChannelsCreated(context)
         com.example.notes.notification.AppUpdateNotifier.refreshChannelName(context)
+        com.example.notes.AppShortcuts.refresh(context)
+        com.example.notes.widget.NotesWidget.refresh(context)
     }
 
     fun currentStrings(context: Context? = null): AppStrings {

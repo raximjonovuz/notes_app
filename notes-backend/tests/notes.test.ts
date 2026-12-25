@@ -366,6 +366,11 @@ class MockD1 {
             for (const sc of setClauses) {
                 const eq = sc.match(/^([a-zA-Z_][a-zA-Z0-9_]*)\s*=\s*(.+)$/);
                 if (!eq) throw new Error(`MockD1: bad SET clause: ${sc}`);
+                const keep = eq[2].match(/^COALESCE\(excluded\.([a-zA-Z_]+), \1\)$/);
+                if (keep) {
+                    setValues.push({ col: eq[1], value: insertRow[keep[1]] ?? existing[keep[1]] ?? null });
+                    continue;
+                }
                 const r = this.resolveSetExpr(eq[2], params, pi, insertRow, this);
                 pi += r.consumed;
                 if (r.consumed > 0) consumedForWhere.push(params[pi - r.consumed]);

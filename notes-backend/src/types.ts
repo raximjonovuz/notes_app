@@ -31,6 +31,12 @@ export interface Note {
     is_trashed: number;
     background_color: number;
     background_color_key?: string;
+    /** The four below are null until an app that knows them has sent them. */
+    is_pinned: number | null;
+    /** Milliseconds; 0 means the reminder was removed. */
+    reminder_at: number | null;
+    reminder_repeat: string | null;
+    reminder_alert_mode: string | null;
 }
 
 export interface Image {

@@ -17,7 +17,7 @@ class NoteReminderReceiver : BroadcastReceiver() {
         val isSnooze = intent.getBooleanExtra(NoteAlarmScheduler.EXTRA_IS_SNOOZE, false)
 
         val pendingResult = goAsync()
-        CoroutineScope(Dispatchers.IO).launch {
+        CoroutineScope(Dispatchers.IO + com.example.notes.util.BackgroundErrors).launch {
             try {
                 if (isSnooze) ReminderLog.clearSnooze(context, noteId)
                 val dao = NoteDatabase.getDatabase(context).noteDao()
@@ -49,6 +49,7 @@ class NoteReminderReceiver : BroadcastReceiver() {
                     // For one-time reminders, keep reminderAt in DB so the note stays visible
                     // with a red overdue indicator until the user taps "Bajarildi" or updates/removes it.
                 }
+                com.example.notes.widget.NotesWidget.refresh(context)
             } finally {
                 pendingResult.finish()
             }

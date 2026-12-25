@@ -38,7 +38,18 @@ data class ActionStrings(
     val updateTitle: String,
     val updateText: String,
     val updateChannel: String,
-    val updateChannelDescription: String
+    val updateChannelDescription: String,
+    val search: String,
+    val shareFailed: String,
+    val shareIncomplete: String,
+    val notSignedInTitle: String,
+    val notSignedInBody: String,
+    val hiddenNotesTitle: String,
+    val hiddenNotesBody: (Int) -> String,
+    val widgetEmpty: String,
+    val widgetAdd: String,
+    val widgetAddHint: String,
+    val backup: BackupStrings
 )
 
 internal val ActionsUz = ActionStrings(
@@ -75,7 +86,18 @@ internal val ActionsUz = ActionStrings(
     updateTitle = "Ilovaning yangi versiyasi mavjud",
     updateText = "Yangi imkoniyatlar va tuzatishlar uchun Google Play orqali yangilang.",
     updateChannel = "Ilova yangilanishlari",
-    updateChannelDescription = "Smart Notes yangi versiyasi chiqqanda xabar beradi"
+    updateChannelDescription = "Smart Notes yangi versiyasi chiqqanda xabar beradi",
+    search = "Qidirish",
+    shareFailed = "Ulashilgan narsani saqlab bo'lmadi",
+    shareIncomplete = "Qayd saqlandi, lekin bir qismi sig'madi yoki o'qilmadi",
+    notSignedInTitle = "Hisobingizga kirmagansiz",
+    notSignedInBody = "Avval Google hisobingiz bilan yozgan bo'lsangiz, kiring: hisobda saqlangan qaydlaringiz qaytadi. Hisobsiz ham yozaverishingiz mumkin, lekin qaydlar faqat shu telefonda turadi.",
+    hiddenNotesTitle = "Qaydlaringiz o'chmagan",
+    hiddenNotesBody = { "Hisobingizdan chiqqansiz, shuning uchun $it ta qayd ko'rinmayapti. Ularni ko'rish uchun avvalgi Google hisobingizga kiring." },
+    widgetEmpty = "Hali qayd yo'q.\nYozish uchun bosing",
+    widgetAdd = "Vidjet qo'shish",
+    widgetAddHint = "Qaydlar va eslatmalar telefonning bosh ekranida",
+    backup = BackupUz
 )
 
 internal val ActionsRu = ActionStrings(
@@ -112,7 +134,18 @@ internal val ActionsRu = ActionStrings(
     updateTitle = "Доступна новая версия приложения",
     updateText = "Обновите приложение в Google Play, чтобы получить новые функции и исправления.",
     updateChannel = "Обновления приложения",
-    updateChannelDescription = "Сообщает о выходе новой версии Smart Notes"
+    updateChannelDescription = "Сообщает о выходе новой версии Smart Notes",
+    search = "Поиск",
+    shareFailed = "Не удалось сохранить",
+    shareIncomplete = "Заметка сохранена, но часть не поместилась или не открылась",
+    notSignedInTitle = "Вы не вошли в аккаунт",
+    notSignedInBody = "Если раньше вы писали заметки со своим аккаунтом Google, войдите: сохранённые в нём заметки вернутся. Можно писать и без аккаунта, но тогда заметки останутся только на этом телефоне.",
+    hiddenNotesTitle = "Ваши заметки не удалены",
+    hiddenNotesBody = { "Вы вышли из аккаунта, поэтому заметки не видны (скрыто: $it). Чтобы увидеть их, войдите в прежний аккаунт Google." },
+    widgetEmpty = "Заметок пока нет.\nНажмите, чтобы написать",
+    widgetAdd = "Добавить виджет",
+    widgetAddHint = "Заметки и напоминания на главном экране телефона",
+    backup = BackupRu
 )
 
 internal val ActionsEn = ActionStrings(
@@ -149,5 +182,16 @@ internal val ActionsEn = ActionStrings(
     updateTitle = "A new version is available",
     updateText = "Update on Google Play to get new features and fixes.",
     updateChannel = "App updates",
-    updateChannelDescription = "Tells you when a new version of Smart Notes is out"
+    updateChannelDescription = "Tells you when a new version of Smart Notes is out",
+    search = "Search",
+    shareFailed = "Could not save what you shared",
+    shareIncomplete = "Note saved, but a part did not fit or could not be read",
+    notSignedInTitle = "You are not signed in",
+    notSignedInBody = "If you wrote notes with your Google account before, sign in and the notes saved there will come back. You can also write without an account, but then your notes stay only on this phone.",
+    hiddenNotesTitle = "Your notes are not deleted",
+    hiddenNotesBody = { "You are signed out, so some notes are not shown ($it hidden). Sign in to the Google account you used before to see them." },
+    widgetEmpty = "No notes yet.\nTap to write one",
+    widgetAdd = "Add a widget",
+    widgetAddHint = "Notes and reminders on your home screen",
+    backup = BackupEn
 )

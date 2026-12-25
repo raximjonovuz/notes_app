@@ -41,7 +41,7 @@ class NoteRepository(
     )
     val userIdFlow = _userIdFlow.asStateFlow()
 
-    private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO + com.example.notes.util.BackgroundErrors)
 
     fun refreshActiveUser() {
         val newId = AuthStore.getActive(context)?.userId ?: 0
@@ -111,6 +111,8 @@ class NoteRepository(
     fun searchReminderNotes(query: String): Flow<List<NoteEntity>> =
         userIdFlow.flatMapLatest { noteDao.getReminderNotes(it) }.matching(query)
 
+    suspend fun countAccountNotes(): Int = noteDao.countAccountNotes()
+
     suspend fun getNoteById(id: Long): NoteEntity? =
         noteDao.getNoteById(id)
 
@@ -130,7 +132,7 @@ class NoteRepository(
             serverId = note.serverId ?: java.util.UUID.randomUUID().toString(),
             dirtyRevision = 1,
             lastSyncedRevision = 0
-        )
+        ).withUnsentPinAndReminder()
         return noteDao.insertNote(stamped)
     }
 

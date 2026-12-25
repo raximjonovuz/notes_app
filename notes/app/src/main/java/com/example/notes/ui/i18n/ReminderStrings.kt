@@ -36,7 +36,10 @@ data class ReminderStrings(
     val channelNotification: String,
     val channelNotificationDescription: String,
     val channelAlarm: String,
-    val channelAlarmDescription: String
+    val channelAlarmDescription: String,
+    val inOneHour: String,
+    val thisEvening: String,
+    val tomorrowMorning: String
 )
 
 /** Search texts that were not in [AppStrings] before. */
@@ -91,7 +94,10 @@ internal val RemindersUz = ReminderStrings(
     channelNotification = "Eslatmalar (bildirishnoma)",
     channelNotificationDescription = "Qayd uchun belgilangan vaqtda keladigan bildirishnomalar",
     channelAlarm = "Eslatmalar (budilnik)",
-    channelAlarmDescription = "Budilnik ovozi bilan chalinadigan muhim eslatmalar"
+    channelAlarmDescription = "Budilnik ovozi bilan chalinadigan muhim eslatmalar",
+    inOneHour = "1 soatdan keyin",
+    thisEvening = "Bugun 19:00",
+    tomorrowMorning = "Ertaga 9:00"
 )
 
 internal val RemindersRu = ReminderStrings(
@@ -129,7 +135,10 @@ internal val RemindersRu = ReminderStrings(
     channelNotification = "Напоминания (уведомление)",
     channelNotificationDescription = "Уведомления в назначенное для заметки время",
     channelAlarm = "Напоминания (будильник)",
-    channelAlarmDescription = "Важные напоминания со звуком будильника"
+    channelAlarmDescription = "Важные напоминания со звуком будильника",
+    inOneHour = "Через 1 час",
+    thisEvening = "Сегодня 19:00",
+    tomorrowMorning = "Завтра 9:00"
 )
 
 internal val RemindersEn = ReminderStrings(
@@ -161,7 +170,10 @@ internal val RemindersEn = ReminderStrings(
     channelNotification = "Reminders (notification)",
     channelNotificationDescription = "Notifications at the time you set for a note",
     channelAlarm = "Reminders (alarm)",
-    channelAlarmDescription = "Important reminders with an alarm sound"
+    channelAlarmDescription = "Important reminders with an alarm sound",
+    inOneHour = "In 1 hour",
+    thisEvening = "Today 19:00",
+    tomorrowMorning = "Tomorrow 9:00"
 )
 
 internal val SearchUz = SearchStrings(

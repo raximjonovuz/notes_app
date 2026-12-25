@@ -137,6 +137,9 @@ class NotesListViewModel(
     }
 
 
+    /** Notes on this phone that only show after signing in. */
+    suspend fun accountNoteCount(): Int = repository.countAccountNotes()
+
     fun setFilter(filter: NotesFilter) {
         _filter.value = filter
     }

@@ -982,8 +982,25 @@ data class NoteSyncDto(
      * Request only: the last version of the note this phone has seen. If the
      * server has a newer one it answers 409 instead of overwriting it.
      */
-    val base_change_id: Long? = null
-)
+    val base_change_id: Long? = null,
+    /**
+     * Null in a request: not changed here, the server keeps its own. Null in an
+     * answer: no phone has sent it yet, so this phone keeps its own.
+     */
+    val is_pinned: Int? = null,
+    /** 0 means the reminder was removed. */
+    val reminder_at: Long? = null,
+    val reminder_repeat: String? = null,
+    val reminder_alert_mode: String? = null
+) {
+    /** The reminder as one comparable value; null when the server does not know it. */
+    val reminderKey: String?
+        get() = when (val at = reminder_at) {
+            null -> null
+            0L -> ""
+            else -> "$at|$reminder_repeat|$reminder_alert_mode"
+        }
+}
 
 /** The note was changed on another device; [serverNote] is the current version. */
 class NoteConflictException(val serverNote: NoteSyncDto) : IOException("HTTP 409: note changed elsewhere")

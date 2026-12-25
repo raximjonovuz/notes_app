@@ -786,6 +786,7 @@ class LocalImageMigrationTest {
      * `updateContentOnly` (added in this change) directly.
      */
     private class FakeNoteDao : NoteDao {
+        override suspend fun countAccountNotes(): Int = 0
         private val rows = mutableListOf<NoteEntity>()
         private val nextId = java.util.concurrent.atomic.AtomicLong(1L)
 

@@ -98,6 +98,52 @@ describe('two devices editing one note', () => {
     });
 });
 
+describe('pin and reminder', () => {
+    const AT = 1_900_000_000_000;
+    const read = async () => {
+        const { is_pinned, reminder_at, reminder_repeat, reminder_alert_mode } = (await call('GET', `/notes/${NOTE}`, 1)).body.note;
+        return [is_pinned, reminder_at, reminder_repeat, reminder_alert_mode];
+    };
+    const full = { is_pinned: 1, reminder_at: AT, reminder_repeat: 'DAILY', reminder_alert_mode: 'ALARM' };
+
+    it('are unknown until an app sends them, then survive saves that do not mention them', async () => {
+        await save('v1');
+        expect(await read()).toEqual([null, null, null, null]);
+        await save('v2', full);
+        expect(await read()).toEqual([1, AT, 'DAILY', 'ALARM']);
+        // An older app or the website; then a new app that did not change them.
+        await save('v3');
+        await save('v4', { is_pinned: null, reminder_at: null });
+        expect(await read()).toEqual([1, AT, 'DAILY', 'ALARM']);
+        for (const path of ['/notes', '/notes?since=0']) {
+            expect((await call('GET', path, 1)).body.notes[0]).toMatchObject(full);
+        }
+    });
+
+    it('can be removed separately', async () => {
+        await save('v1', full);
+        await save('v2', { is_pinned: 0 });
+        expect(await read()).toEqual([0, AT, 'DAILY', 'ALARM']);
+        await save('v3', { reminder_at: 0 });
+        expect(await read()).toEqual([0, 0, 'NONE', 'SOUND']);
+    });
+
+    it('ignores values that make no sense', async () => {
+        await save('v1', { reminder_at: -5 });
+        await save('v2', { reminder_at: 'soon' });
+        await save('v3', { reminder_at: 9e15 });
+        expect((await read())[1]).toBe(null);
+        await save('v4', { reminder_at: AT, reminder_repeat: 'x', reminder_alert_mode: 7 });
+        expect((await read()).slice(1)).toEqual([AT, 'NONE', 'SOUND']);
+    });
+
+    it('a deleted note keeps no reminder', async () => {
+        await save('v1', full);
+        await call('DELETE', `/notes/${NOTE}`, 1);
+        expect(d1.raw.prepare('SELECT reminder_at AS r FROM notes').get().r).toBe(null);
+    });
+});
+
 describe('session', () => {
     it('refresh returns a working token; an invalid one is refused', async () => {
         const res = await call('POST', '/auth/refresh', 1);

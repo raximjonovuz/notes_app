@@ -1057,6 +1057,7 @@ class NotesSyncRepositorySyncTest {
      * here so the two suites can evolve independently.
      */
     private class FakeNoteDao : NoteDao {
+        override suspend fun countAccountNotes(): Int = 0
         private val nextId = AtomicLong(1L)
         private val rows = mutableListOf<NoteEntity>()
 

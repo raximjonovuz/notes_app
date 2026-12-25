@@ -8,6 +8,8 @@ import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -42,6 +44,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.SuggestionChip
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -72,13 +75,14 @@ import com.example.notes.ui.i18n.ReminderStrings
 import com.example.notes.ui.i18n.appStrings
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
+import com.example.notes.util.QuickReminder
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 import kotlin.math.abs
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun ReminderPickerSheet(
     initialReminderAt: Long?,
@@ -136,6 +140,11 @@ fun ReminderPickerSheet(
     }
     val isPastTime = selectedMillis <= System.currentTimeMillis()
     val pickerContext = androidx.compose.ui.platform.LocalContext.current
+
+    fun saveAt(millis: Long) {
+        askForExactAlarms(pickerContext)
+        onSave(millis, repeat, alertMode)
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -236,6 +245,25 @@ fun ReminderPickerSheet(
                         }
                     }
                 }
+            }
+
+            // One tap sets the reminder, no need to turn the wheels.
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                val evening = QuickReminder.thisEvening(System.currentTimeMillis())
+                SuggestionChip(
+                    onClick = { saveAt(QuickReminder.inOneHour(System.currentTimeMillis())) },
+                    label = { Text(s.inOneHour) }
+                )
+                if (evening != null) {
+                    SuggestionChip(onClick = { saveAt(evening) }, label = { Text(s.thisEvening) })
+                }
+                SuggestionChip(
+                    onClick = { saveAt(QuickReminder.tomorrowMorning(System.currentTimeMillis())) },
+                    label = { Text(s.tomorrowMorning) }
+                )
             }
 
             // Live selected Date & Time preview banner (turns red when selected time is in the past)
@@ -368,29 +396,27 @@ fun ReminderPickerSheet(
                 }
                 Button(
                     enabled = !isPastTime,
-                    onClick = {
-                        val scheduler = NoteAlarmScheduler(pickerContext)
-                        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S &&
-                            !scheduler.canScheduleExactAlarms()
-                        ) {
-                            runCatching {
-                                val intent = android.content.Intent(
-                                    android.provider.Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
-                                    android.net.Uri.parse("package:${pickerContext.packageName}")
-                                ).apply {
-                                    addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
-                                }
-                                pickerContext.startActivity(intent)
-                            }
-                        }
-                        onSave(selectedMillis, repeat, alertMode)
-                    },
+                    onClick = { saveAt(selectedMillis) },
                     modifier = Modifier.weight(1f)
                 ) {
                     Text(appStrings().save)
                 }
             }
         }
+    }
+}
+
+private fun askForExactAlarms(context: android.content.Context) {
+    if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.S ||
+        NoteAlarmScheduler(context).canScheduleExactAlarms()
+    ) return
+    runCatching {
+        context.startActivity(
+            android.content.Intent(
+                android.provider.Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
+                android.net.Uri.parse("package:${context.packageName}")
+            ).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+        )
     }
 }
 

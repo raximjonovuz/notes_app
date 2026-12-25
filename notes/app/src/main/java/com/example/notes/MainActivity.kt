@@ -115,6 +115,22 @@ private object Routes {
     }
 }
 
+/**
+ * The note (reminder, share) or the action (icon menu) this start asked for.
+ * Given out once, and not again when the app is reopened from the recent
+ * apps, which delivers the old intent.
+ */
+internal fun android.app.Activity.takeStartRequest(): Pair<Long?, StartAction?> {
+    val request = intent ?: return null to null
+    val noteId = request.getLongExtra(com.example.notes.alarm.NoteAlarmScheduler.EXTRA_NOTE_ID, -1L)
+        .takeIf { it > 0L }
+    val action = StartAction.from(request.action)
+    val old = request.flags and android.content.Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
+    request.removeExtra(com.example.notes.alarm.NoteAlarmScheduler.EXTRA_NOTE_ID)
+    if (action != null) request.action = android.content.Intent.ACTION_MAIN
+    return if (old) null to null else noteId to action
+}
+
 class MainActivity : ComponentActivity() {
     private var appUpdateManager: AppUpdateManager? = null
 
@@ -272,6 +288,9 @@ private fun AppScreen(repository: NoteRepository, application: NotesApplication)
             drawerState.close()
         }
     }
+
+    // From the app icon's long-press menu; the list screen carries it out.
+    var startAction by remember { mutableStateOf<StartAction?>(null) }
 
     val isDrawerOpen = drawerState.isOpen || drawerState.targetValue == DrawerValue.Open
 
@@ -459,7 +478,9 @@ private fun AppScreen(repository: NoteRepository, application: NotesApplication)
                 notesListViewModel = notesListViewModel,
                 drawerState = drawerState,
                 isDrawerOpen = isDrawerOpen,
-                scope = scope
+                scope = scope,
+                startAction = startAction,
+                onStartAction = { startAction = it }
             )
         }
 
@@ -506,7 +527,9 @@ private fun AppScreen(repository: NoteRepository, application: NotesApplication)
             notesListViewModel = notesListViewModel,
             drawerState = drawerState,
             isDrawerOpen = isDrawerOpen,
-            scope = scope
+            scope = scope,
+            startAction = startAction,
+            onStartAction = { startAction = it }
         )
     }
 }
@@ -519,7 +542,9 @@ private fun AppNavHost(
     notesListViewModel: NotesListViewModel,
     drawerState: DrawerState,
     isDrawerOpen: Boolean,
-    scope: CoroutineScope
+    scope: CoroutineScope,
+    startAction: StartAction?,
+    onStartAction: (StartAction?) -> Unit
 ) {
     val handleLogout: () -> Unit = {
         scope.launch {
@@ -567,20 +592,19 @@ private fun AppNavHost(
         ) {
             SplashScreen(
                 onTimeout = {
-                    val notifNoteId = (navController.context as? android.app.Activity)
-                        ?.intent
-                        ?.getLongExtra(com.example.notes.alarm.NoteAlarmScheduler.EXTRA_NOTE_ID, -1L)
-                        ?: -1L
+                    val activity = navController.context as? android.app.Activity
+                    val (openNoteId, action) = activity?.takeStartRequest() ?: (null to null)
                     // No sign-in wall: a new user starts as a guest and is offered
                     // an account after the first note (GuestStart).
                     navController.navigate(Routes.NOTES_LIST) {
                         popUpTo(Routes.SPLASH) { inclusive = true }
                     }
-                    if (notifNoteId > 0L) {
-                        (navController.context as? android.app.Activity)
-                            ?.intent
-                            ?.removeExtra(com.example.notes.alarm.NoteAlarmScheduler.EXTRA_NOTE_ID)
-                        navController.navigate(Routes.noteEdit(notifNoteId))
+                    when {
+                        openNoteId != null -> navController.navigate(Routes.noteEdit(openNoteId))
+                        action == StartAction.NEW_NOTE -> navController.navigate(Routes.noteEdit(null))
+                        action == StartAction.CHECKLIST ->
+                            navController.navigate(Routes.noteEdit(null, isChecklist = true))
+                        else -> onStartAction(action)
                     }
                 }
             )
@@ -632,7 +656,9 @@ private fun AppNavHost(
                         }
                     }
                 },
-                onLogout = handleLogout
+                onLogout = handleLogout,
+                startAction = startAction,
+                onStartActionDone = { onStartAction(null) }
             )
         }
 

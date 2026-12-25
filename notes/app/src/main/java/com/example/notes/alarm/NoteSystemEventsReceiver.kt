@@ -16,7 +16,7 @@ class NoteSystemEventsReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent) {
         val pendingResult = goAsync()
-        CoroutineScope(Dispatchers.IO).launch {
+        CoroutineScope(Dispatchers.IO + com.example.notes.util.BackgroundErrors).launch {
             try {
                 // Also reschedule the daily 20:00 Asia/Tashkent reminder
                 com.example.notes.work.DailyReminderWorker.schedule(context)

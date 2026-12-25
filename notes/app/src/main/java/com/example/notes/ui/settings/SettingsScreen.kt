@@ -21,6 +21,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Restore
+import androidx.compose.material.icons.filled.Save
+import androidx.compose.material.icons.filled.Widgets
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.Add
@@ -521,6 +524,39 @@ fun SettingsScreen(
                         if (enabled) askForNotifications()
                     }
                 )
+            }
+
+            /* ---------------- Widget ---------------- */
+            if (remember { com.example.notes.widget.NotesWidget.canPin(context) }) {
+                Spacer(Modifier.height(12.dp))
+                SettingsGroup {
+                    SettingsClickableRow(
+                        icon = Icons.Filled.Widgets,
+                        title = s.actions.widgetAdd,
+                        subtitle = s.actions.widgetAddHint,
+                        onClick = { com.example.notes.widget.NotesWidget.requestPin(context) }
+                    )
+                }
+            }
+
+            /* ---------------- Backup ---------------- */
+            SectionHeader(title = s.actions.backup.title)
+
+            BackupSection { working, onSave, onRestore ->
+                SettingsGroup {
+                    SettingsClickableRow(
+                        icon = Icons.Filled.Save,
+                        title = s.actions.backup.save,
+                        subtitle = if (working) s.actions.backup.working else s.actions.backup.saveHint,
+                        onClick = { if (!working) onSave() }
+                    )
+                    SettingsClickableRow(
+                        icon = Icons.Filled.Restore,
+                        title = s.actions.backup.restore,
+                        subtitle = s.actions.backup.restoreHint,
+                        onClick = { if (!working) onRestore() }
+                    )
+                }
             }
 
             /* ---------------- Contact ---------------- */

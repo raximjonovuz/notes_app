@@ -206,7 +206,7 @@ class SyncTrigger(
      * so we can tell, in a bug report, whether a sync came from a
      * real network flap or from an explicit user / code path.
      */
-    enum class TriggerReason { NetworkAvailable, ColdStart, LoginSuccess, Debug }
+    enum class TriggerReason { NetworkAvailable, ColdStart, LoginSuccess, Share, Restore, Debug }
 
     companion object {
         private const val TAG = "SyncTrigger"

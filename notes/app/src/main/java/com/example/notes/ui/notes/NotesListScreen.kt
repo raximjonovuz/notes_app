@@ -106,7 +106,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.CornerRadius
@@ -203,7 +202,10 @@ fun NotesListScreen(
     onRequireSignIn: () -> Unit = {},
     onNoteClick: (Long) -> Unit,
     onMenuClick: () -> Unit,
-    onLogout: () -> Unit = {}
+    onLogout: () -> Unit = {},
+    /** VOICE or SEARCH when the app was opened from its icon's long-press menu. */
+    startAction: com.example.notes.StartAction? = null,
+    onStartActionDone: () -> Unit = {}
 ) {
     val notes by viewModel.notes.collectAsStateWithLifecycle()
     val noteCount by viewModel.noteCount.collectAsStateWithLifecycle()
@@ -242,7 +244,7 @@ fun NotesListScreen(
     }
     val isGuest = activeEmail.isBlank()
     var signInOfferDismissed by remember { mutableStateOf(false) }
-    val offerSignIn = isGuest && !signInOfferDismissed && filter == NotesFilter.ALL &&
+    val offerSignIn = isGuest && !signInOfferDismissed && !com.example.notes.data.local.GuestStart.askedThisStart && filter == NotesFilter.ALL &&
         com.example.notes.data.local.GuestStart.shouldOfferSignIn(context, noteCount)
     val avatarLetter = activeEmail.take(1).uppercase().ifEmpty { "O" }
     var showAccountDialog by remember { mutableStateOf(false) }
@@ -256,8 +258,27 @@ fun NotesListScreen(
     var searchTimeFilter by remember { mutableStateOf(SearchTimeFilter.ALL) }
     var searchHistory by remember { mutableStateOf(SearchHistoryManager.getHistory(context)) }
     var lastBackPressTime by remember { mutableStateOf(0L) }
-    var isFabMenuExpanded by remember { mutableStateOf(false) }
     var showVoiceInputSheet by remember { mutableStateOf(false) }
+    LaunchedEffect(startAction) {
+        when (startAction) {
+            com.example.notes.StartAction.VOICE -> showVoiceInputSheet = true
+            com.example.notes.StartAction.SEARCH -> isSearchActive = true
+            else -> return@LaunchedEffect
+        }
+        // The first list screen is composed again once the drawer appears
+        // around it, and only the second one stays.
+        kotlinx.coroutines.delay(500)
+        onStartActionDone()
+    }
+
+    var entryNotice by remember { mutableStateOf<com.example.notes.data.local.GuestStart.EntryNotice?>(null) }
+    var hiddenNotes by remember { mutableStateOf(0) }
+    LaunchedEffect(isGuest, filter) {
+        if (isGuest && filter == NotesFilter.ALL) {
+            hiddenNotes = viewModel.accountNoteCount()
+            entryNotice = com.example.notes.data.local.GuestStart.entryNotice(context, hiddenNotes)
+        }
+    }
 
     // Initial shimmer skeleton loader on entry
     var isInitialLoading by remember { mutableStateOf(true) }
@@ -266,13 +287,8 @@ fun NotesListScreen(
         isInitialLoading = false
     }
 
-    // When FAB speed dial menu is expanded, back press closes it
-    BackHandler(enabled = isFabMenuExpanded) {
-        isFabMenuExpanded = false
-    }
-
     // When selection mode is active, back press clears selection
-    BackHandler(enabled = !isFabMenuExpanded && isSelectionMode) {
+    BackHandler(enabled = isSelectionMode) {
         isSelectionMode = false
         selectedIds = emptySet()
     }
@@ -745,7 +761,8 @@ fun NotesListScreen(
                             modifier = Modifier
                                 .align(Alignment.BottomStart)
                                 .zIndex(1f)
-                                .padding(start = 16.dp, end = 104.dp, bottom = 24.dp)
+                                // Clear of the buttons at the bottom.
+                                .padding(start = 16.dp, end = 16.dp, bottom = 104.dp)
                         ) {
                             Text(
                                 text = s.sessionExpiredError,
@@ -755,7 +772,7 @@ fun NotesListScreen(
                             )
                         }
                     }
-                    if (offerSignIn && !isInitialLoading) {
+                    if (offerSignIn && entryNotice == null && !sessionExpired && !isInitialLoading) {
                         SignInOfferCard(
                             onSignIn = onRequireSignIn,
                             onLater = {
@@ -873,44 +890,41 @@ fun NotesListScreen(
     }
 
         if (!isSelectionMode && filter != NotesFilter.TRASH) {
-            androidx.compose.animation.AnimatedVisibility(
-                visible = isFabMenuExpanded,
-                enter = androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(200)),
-                exit = androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(150))
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(Color.Black.copy(alpha = 0.45f))
-                        .clickable(
-                            interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
-                            indication = null,
-                            onClick = { isFabMenuExpanded = false }
-                        )
-                )
-            }
-
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
                     .navigationBarsPadding()
                     .padding(end = 16.dp, bottom = 16.dp)
             ) {
-                SpeedDialFab(
-                    isExpanded = isFabMenuExpanded,
-                    onToggleExpand = { isFabMenuExpanded = !isFabMenuExpanded },
-                    onDismiss = { isFabMenuExpanded = false },
+                AddNoteBar(
+                    // Leaves room for the results while searching.
+                    showMore = !isSearchActive,
                     onAddNote = onAddNote,
                     onAddChecklistNote = onAddChecklistNote,
-                    onAddVoiceNote = {
-                        showVoiceInputSheet = true
-                    },
-                    onAddImageNote = {
-                        imagePickerLauncher.launch("image/*")
-                    }
+                    onAddVoiceNote = { showVoiceInputSheet = true },
+                    onAddImageNote = { imagePickerLauncher.launch("image/*") }
                 )
             }
         }
+    }
+
+    // Waits until a search or a recording that the user has started is over.
+    val notice = entryNotice
+    if (notice != null && isGuest && startAction == null && !showVoiceInputSheet && !isSearchActive) {
+        val hidden = notice == com.example.notes.data.local.GuestStart.EntryNotice.HIDDEN_NOTES
+        fun answer() {
+            com.example.notes.data.local.GuestStart.answerEntryNotice(context)
+            entryNotice = null
+        }
+        AlertDialog(
+            onDismissRequest = ::answer,
+            title = { Text(if (hidden) s.actions.hiddenNotesTitle else s.actions.notSignedInTitle) },
+            text = { Text(if (hidden) s.actions.hiddenNotesBody(hiddenNotes) else s.actions.notSignedInBody) },
+            confirmButton = {
+                androidx.compose.material3.Button(onClick = { answer(); onRequireSignIn() }) { Text(s.signIn) }
+            },
+            dismissButton = { TextButton(onClick = ::answer) { Text(s.signInOfferLater) } }
+        )
     }
 
     if (showVoiceInputSheet) {
@@ -2808,162 +2822,54 @@ private fun BottomSheetAction(
     }
 }
 
+/** + starts a text note at once; the other kinds of note have their own buttons beside it. */
 @Composable
-private fun SpeedDialFab(
-    isExpanded: Boolean,
-    onToggleExpand: () -> Unit,
-    onDismiss: () -> Unit,
+private fun AddNoteBar(
+    showMore: Boolean,
     onAddNote: () -> Unit,
     onAddChecklistNote: () -> Unit,
     onAddVoiceNote: () -> Unit,
     onAddImageNote: () -> Unit
 ) {
-    val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
-
-    val fabRotation by androidx.compose.animation.core.animateFloatAsState(
-        targetValue = if (isExpanded) 360f else 0f,
-        animationSpec = androidx.compose.animation.core.spring(
-            dampingRatio = 0.75f,
-            stiffness = androidx.compose.animation.core.Spring.StiffnessLow
-        ),
-        label = "fab_rotation"
-    )
-
-    Column(
-        horizontalAlignment = Alignment.End,
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+    val s = appStrings()
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        androidx.compose.animation.AnimatedVisibility(
-            visible = isExpanded,
-            enter = androidx.compose.animation.slideInVertically(
-                initialOffsetY = { it },
-                animationSpec = androidx.compose.animation.core.spring(
-                    dampingRatio = 0.8f,
-                    stiffness = androidx.compose.animation.core.Spring.StiffnessMediumLow
-                )
-            ) + androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(200)),
-            exit = androidx.compose.animation.slideOutVertically(
-                targetOffsetY = { it },
-                animationSpec = androidx.compose.animation.core.tween(200)
-            ) + androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(150))
-        ) {
-            val s = appStrings()
-            Column(
-                horizontalAlignment = Alignment.End,
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+        if (showMore) {
+            Surface(
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                shadowElevation = 6.dp
             ) {
-                SpeedDialMenuItem(
-                    label = s.speedDialChecklist,
-                    icon = Icons.Filled.CheckBox,
-                    onClick = {
-                        onDismiss()
-                        onAddChecklistNote()
+                Row(modifier = Modifier.padding(horizontal = 6.dp)) {
+                    IconButton(onClick = onAddChecklistNote) {
+                        Icon(Icons.Filled.CheckBox, contentDescription = s.speedDialChecklist)
                     }
-                )
-                SpeedDialMenuItem(
-                    label = s.speedDialImage,
-                    icon = Icons.Filled.Image,
-                    onClick = {
-                        onDismiss()
-                        onAddImageNote()
+                    IconButton(onClick = onAddImageNote) {
+                        Icon(Icons.Filled.Image, contentDescription = s.speedDialImage)
                     }
-                )
-                SpeedDialMenuItem(
-                    label = s.speedDialVoice,
-                    icon = Icons.Filled.Mic,
-                    onClick = {
-                        onDismiss()
-                        onAddVoiceNote()
+                    IconButton(onClick = onAddVoiceNote) {
+                        Icon(Icons.Filled.Mic, contentDescription = s.speedDialVoice)
                     }
-                )
+                }
             }
         }
-
         Surface(
+            onClick = onAddNote,
             shape = RoundedCornerShape(16.dp),
             color = MaterialTheme.colorScheme.primaryContainer,
             contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
             shadowElevation = 6.dp,
             tonalElevation = 6.dp,
-            modifier = Modifier
-                .size(56.dp)
-                .clip(RoundedCornerShape(16.dp))
-                .combinedClickable(
-                    onClick = {
-                        if (isExpanded) {
-                            onDismiss()
-                        } else {
-                            onAddNote()
-                        }
-                    },
-                    onLongClick = {
-                        haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
-                        onToggleExpand()
-                    }
-                )
+            modifier = Modifier.size(56.dp)
         ) {
             Box(contentAlignment = Alignment.Center) {
                 Icon(
                     imageVector = Icons.Filled.Add,
-                    contentDescription = appStrings().actions.newNote,
-                    modifier = Modifier
-                        .size(28.dp)
-                        .rotate(fabRotation)
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun SpeedDialMenuItem(
-    label: String,
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    onClick: () -> Unit
-) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.End,
-        modifier = Modifier
-            .clickable(
-                interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
-                indication = null,
-                onClick = onClick
-            )
-            .padding(end = 6.dp)
-    ) {
-        Surface(
-            shape = RoundedCornerShape(8.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            tonalElevation = 3.dp,
-            shadowElevation = 3.dp,
-            modifier = Modifier.padding(end = 12.dp)
-        ) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.Medium,
-                color = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-            )
-        }
-
-        Surface(
-            shape = CircleShape,
-            color = MaterialTheme.colorScheme.secondaryContainer,
-            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-            shadowElevation = 4.dp,
-            tonalElevation = 4.dp,
-            modifier = Modifier
-                .size(44.dp)
-                .clip(CircleShape)
-                .clickable(onClick = onClick)
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = label,
-                    modifier = Modifier.size(22.dp)
+                    contentDescription = s.actions.newNote,
+                    modifier = Modifier.size(28.dp)
                 )
             }
         }

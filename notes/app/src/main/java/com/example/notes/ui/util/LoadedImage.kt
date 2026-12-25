@@ -3,6 +3,8 @@ package com.example.notes.ui.util
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Matrix
+import android.media.ExifInterface
 import android.util.LruCache
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -129,7 +131,7 @@ internal fun decodeSampledBitmap(
 
         options.inSampleSize = calculateInSampleSize(options, maxTargetWidth, maxTargetHeight)
         options.inJustDecodeBounds = false
-        BitmapFactory.decodeFile(filePath, options)
+        BitmapFactory.decodeFile(filePath, options)?.upright(filePath)
     } catch (t: Throwable) {
         Logger.w("LoadedImage", "decodeSampledBitmap(File) failed for $filePath", t)
         null
@@ -154,6 +156,20 @@ internal fun decodeSampledStream(
         Logger.w("LoadedImage", "decodeSampledStream failed", t)
         null
     }
+}
+
+/** Cameras save a sideways photo with a note to turn it; the decoder ignores that note. */
+private fun Bitmap.upright(filePath: String): Bitmap {
+    val degrees = runCatching {
+        when (ExifInterface(filePath).getAttributeInt(ExifInterface.TAG_ORIENTATION, 0)) {
+            ExifInterface.ORIENTATION_ROTATE_90 -> 90f
+            ExifInterface.ORIENTATION_ROTATE_180 -> 180f
+            ExifInterface.ORIENTATION_ROTATE_270 -> 270f
+            else -> 0f
+        }
+    }.getOrDefault(0f)
+    if (degrees == 0f) return this
+    return Bitmap.createBitmap(this, 0, 0, width, height, Matrix().apply { postRotate(degrees) }, true)
 }
 
 private fun calculateInSampleSize(

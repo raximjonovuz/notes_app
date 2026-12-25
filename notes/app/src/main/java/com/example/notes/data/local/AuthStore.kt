@@ -393,6 +393,16 @@ object SyncStore {
         return null
     }
 
+    /**
+     * App versions before 1.4.0 skipped pins and reminders set on another
+     * phone. One look through all notes picks them up after the update.
+     */
+    fun needsPinCatchUp(context: Context, userId: Int): Boolean = userId > 0 &&
+        !context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean("pin_catch_up_done_$userId", false)
+
+    fun setPinCatchUpDone(context: Context, userId: Int) =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit { putBoolean("pin_catch_up_done_$userId", true) }
+
     fun setLastCursor(context: Context, userId: Int, cursor: Long) {
         if (userId <= 0) return
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit {

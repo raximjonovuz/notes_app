@@ -129,11 +129,9 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.SpanStyle
@@ -2403,121 +2401,7 @@ private fun parseChecklistLine(line: String): ChecklistLine {
 }
 
 /* -----------------------------------------------------------------------
- * Inline image block
- * --------------------------------------------------------------------- */
-
-@Composable
-private fun InlineImage(
-    uriString: String,
-    onTap: () -> Unit,
-    onRemove: () -> Unit,
-    // F-05 — the image's upload gave up (the background push pass
-    // burned its retry budget). We show a warning strip with a
-    // "retry" action so the user knows the image never reached the
-    // server and can try again.
-    uploadFailed: Boolean = false,
-    onRetryUpload: () -> Unit = {}
-) {
-    // V5.2.3 — moved off the UI thread. The previous synchronous
-    // `remember { loadImageBitmapFromUri(...) }` blocked the main thread
-    // on a slow `https://…` fetch and surfaced as "the image
-    // disappeared" the moment the public URL was wired in.
-    val bitmap: ImageBitmap? = com.example.notes.ui.util.rememberLoadedImage(uriString)
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 4.dp)
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(8.dp))
-                .background(MaterialTheme.colorScheme.surfaceVariant)
-                .clickable(onClick = onTap)
-        ) {
-            if (bitmap != null) {
-                Image(
-                    bitmap = bitmap,
-                    contentDescription = appStrings().imageSingular,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(220.dp),
-                    contentScale = ContentScale.Fit
-                )
-            } else {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(120.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Image,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(48.dp)
-                    )
-                }
-            }
-
-            IconButton(
-                onClick = onRemove,
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(6.dp)
-                    .size(28.dp)
-                    .clip(CircleShape)
-                    .background(Color.Black.copy(alpha = 0.45f))
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.Close,
-                    contentDescription = appStrings().actions.removeImage,
-                    tint = Color.White,
-                    modifier = Modifier.size(16.dp)
-                )
-            }
-        }
-
-        // F-05 — the "never uploaded" notice + retry action. Only
-        // rendered for images whose upload actually failed, so a
-        // healthy note is completely unaffected.
-        if (uploadFailed) {
-            val s = appStrings()
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 4.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(MaterialTheme.colorScheme.errorContainer)
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.Warning,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onErrorContainer,
-                    modifier = Modifier.size(18.dp)
-                )
-                Spacer(Modifier.size(8.dp))
-                Text(
-                    text = s.imageUploadFailedBanner,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onErrorContainer,
-                    modifier = Modifier.weight(1f)
-                )
-                TextButton(onClick = onRetryUpload) {
-                    Text(
-                        s.retryAction,
-                        color = MaterialTheme.colorScheme.onErrorContainer
-                    )
-                }
-            }
-        }
-    }
-}
-
-/* -----------------------------------------------------------------------
- * Toolbar / swatches / full-screen viewer / loader
+ * Toolbar / swatches
  * --------------------------------------------------------------------- */
 
 @Composable
@@ -2553,74 +2437,6 @@ private fun ToolbarIconButton(
         )
     }
 }
-
-@Composable
-private fun FullScreenImageViewer(
-    uriString: String,
-    onClose: () -> Unit
-) {
-    // V5.2.3 — moved off the UI thread (see [rememberLoadedImage]). The
-    // full-screen viewer used to be the worst offender: tapping an image
-    // would freeze the screen until the network fetch returned.
-    val bitmap: ImageBitmap? = com.example.notes.ui.util.rememberLoadedImage(uriString)
-
-    Surface(
-        modifier = Modifier.fillMaxSize(),
-        color = Color.Black
-    ) {
-        Box(modifier = Modifier.fillMaxSize()) {
-            if (bitmap != null) {
-                Image(
-                    bitmap = bitmap,
-                    contentDescription = appStrings().actions.fullScreenImage,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .clickable(onClick = onClose),
-                    contentScale = ContentScale.Fit
-                )
-            } else {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .clickable(onClick = onClose),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Image,
-                        contentDescription = null,
-                        tint = Color.White,
-                        modifier = Modifier.size(96.dp)
-                    )
-                }
-            }
-            IconButton(
-                onClick = onClose,
-                modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .padding(8.dp)
-                    .size(40.dp)
-                    .clip(CircleShape)
-                    .background(Color.Black.copy(alpha = 0.45f))
-            ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                    contentDescription = appStrings().back,
-                    tint = Color.White
-                )
-            }
-        }
-    }
-}
-
-/* -----------------------------------------------------------------------
- * V5.2.3 — image decoding used to live in `loadImageBitmapFromUri`
- * below this line. That version ran OkHttp + BitmapFactory on the UI
- * thread inside `remember { … }`, which on a slow network turned the
- * public-URL rewrite that fires after a successful upload into "the
- * image disappears". The decode itself is now in
- * [com.example.notes.ui.util.rememberLoadedImage] and runs on
- * Dispatchers.IO via a LaunchedEffect; this file just calls it.
- * --------------------------------------------------------------------- */
 
 /* -----------------------------------------------------------------------
  * Color swatches

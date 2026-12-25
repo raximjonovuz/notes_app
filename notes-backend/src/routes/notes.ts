@@ -66,6 +66,10 @@ function rowToNote(row: any): Note {
         is_trashed: row.is_trashed ? 1 : 0,
         background_color: bgIndex,
         background_color_key: bgKey,
+        is_pinned: row.is_pinned ?? null,
+        reminder_at: row.reminder_at ?? null,
+        reminder_repeat: row.reminder_repeat ?? null,
+        reminder_alert_mode: row.reminder_alert_mode ?? null,
     };
 }
 
@@ -148,6 +152,26 @@ export function validateNoteBody(body: any): { ok: true; value: ValidatedNoteBod
 }
 
 /**
+ * Pin and reminder as sent by the client. NULL means "not sent": older apps
+ * and the website do not know these fields, and saving a note there must not
+ * wipe them. The three reminder fields always travel together.
+ */
+export function pinAndReminder(body: any) {
+    const at = body?.reminder_at;
+    const sent = Number.isSafeInteger(at) && at >= 0 && at <= REMINDER_AT_MAX;
+    const oneOf = (v: unknown, known: string[]) => (typeof v === 'string' && known.includes(v) ? v : known[0]);
+    return {
+        isPinned: body?.is_pinned === undefined || body?.is_pinned === null ? null : toBoolInt(body.is_pinned),
+        reminderAt: sent ? (at as number) : null,
+        reminderRepeat: sent ? oneOf(body.reminder_repeat, ['NONE', 'DAILY', 'WEEKLY']) : null,
+        reminderAlertMode: sent ? oneOf(body.reminder_alert_mode, ['SOUND', 'ALARM']) : null,
+    };
+}
+
+/** Year 2100; anything later is not a real reminder. */
+const REMINDER_AT_MAX = 4_102_444_800_000;
+
+/**
  * Extract the note id from a path like "/notes/<id>".
  */
 function extractIdFromPath(path: string): string | null {
@@ -196,7 +220,7 @@ export async function deleteNote(path: string, userId: number, env: Env): Promis
             // has the real text locally and retention will hard-delete
             // the row after 90 days.
             'UPDATE notes SET deleted_at = ?, client_updated_at = ?, is_trashed = 0, ' +
-            'title = ?, content = ? ' +
+            'title = ?, content = ?, reminder_at = NULL ' +
             'WHERE id = ? AND user_id = ?'
         ).bind(now, now, '', '', id, userId),
         env.DB.prepare(
@@ -328,6 +352,7 @@ export async function listNotes(request: Request, userId: number, env: Env): Pro
                 'SELECT n.id, n.user_id, n.title, n.content, n.created_at, n.updated_at, ' +
                 '       n.client_updated_at, n.client_created_at, n.change_id, n.deleted_at, ' +
                 '       n.is_favorite, n.is_trashed, n.background_color, ' +
+                '       n.is_pinned, n.reminder_at, n.reminder_repeat, n.reminder_alert_mode, ' +
                 '       p.max_change_id AS log_change_id ' +
                 'FROM per_note p ' +
                 'INNER JOIN notes n ON n.id = p.note_id AND n.user_id = ? ' +
@@ -352,7 +377,7 @@ export async function listNotes(request: Request, userId: number, env: Env): Pro
             .prepare(
                 'SELECT id, user_id, title, content, created_at, updated_at, ' +
                 'client_updated_at, client_created_at, change_id, deleted_at, ' +
-                'is_favorite, is_trashed, background_color ' +
+                'is_favorite, is_trashed, background_color, is_pinned, reminder_at, reminder_repeat, reminder_alert_mode ' +
                 'FROM notes WHERE user_id = ? AND deleted_at IS NULL ' +
                 'ORDER BY change_id ASC LIMIT ? OFFSET ?'
             )
@@ -412,7 +437,8 @@ export async function getNote(path: string, userId: number, env: Env): Promise<R
     const row = await env.DB
         .prepare(
             'SELECT id, user_id, title, content, created_at, updated_at, ' +
-            'client_updated_at, change_id, deleted_at, is_favorite, is_trashed, background_color ' +
+            'client_updated_at, change_id, deleted_at, is_favorite, is_trashed, background_color, ' +
+            'is_pinned, reminder_at, reminder_repeat, reminder_alert_mode ' +
             'FROM notes WHERE id = ? AND user_id = ?'
         )
         .bind(id, userId)
@@ -465,6 +491,7 @@ export async function upsertNote(request: Request, userId: number, env: Env): Pr
     const { title, content, background_color: backgroundColor, background_color_key: backgroundColorKey } = v.value;
     const isFavorite = toBoolInt(body.is_favorite);
     const isTrashed = toBoolInt(body.is_trashed);
+    const { isPinned, reminderAt, reminderRepeat, reminderAlertMode } = pinAndReminder(body);
 
     // A3: optional conflict-detection inputs. Old clients omit them and
     // keep the legacy last-write-wins behaviour; new clients send
@@ -489,7 +516,7 @@ export async function upsertNote(request: Request, userId: number, env: Env): Pr
     const existing = await env.DB
         .prepare('SELECT id, user_id, title, content, created_at, updated_at, ' +
                  'client_updated_at, client_created_at, change_id, deleted_at, ' +
-                 'is_favorite, is_trashed, background_color ' +
+                 'is_favorite, is_trashed, background_color, is_pinned, reminder_at, reminder_repeat, reminder_alert_mode ' +
                  'FROM notes WHERE id = ?')
         .bind(id)
         .first<any>();
@@ -550,8 +577,9 @@ export async function upsertNote(request: Request, userId: number, env: Env): Pr
         env.DB.prepare(
             `INSERT INTO notes (id, user_id, title, content, created_at, updated_at,
                                 client_created_at, client_updated_at, change_id,
-                                deleted_at, is_favorite, is_trashed, background_color)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, NULL, ?, ?, ?)
+                                deleted_at, is_favorite, is_trashed, background_color,
+                                is_pinned, reminder_at, reminder_repeat, reminder_alert_mode)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, NULL, ?, ?, ?, ?, ?, ?, ?)
              ON CONFLICT(id) DO UPDATE SET
                 title = excluded.title,
                 content = excluded.content,
@@ -562,7 +590,11 @@ export async function upsertNote(request: Request, userId: number, env: Env): Pr
                 deleted_at = CASE WHEN ? THEN NULL ELSE deleted_at END,
                 is_favorite = excluded.is_favorite,
                 is_trashed = excluded.is_trashed,
-                background_color = excluded.background_color
+                background_color = excluded.background_color,
+                is_pinned = COALESCE(excluded.is_pinned, is_pinned),
+                reminder_at = COALESCE(excluded.reminder_at, reminder_at),
+                reminder_repeat = COALESCE(excluded.reminder_repeat, reminder_repeat),
+                reminder_alert_mode = COALESCE(excluded.reminder_alert_mode, reminder_alert_mode)
              WHERE user_id = excluded.user_id AND change_id <= ?`
         ).bind(id, userId, title, content,
                // A4: created_at must come from clientCreated, not
@@ -570,6 +602,7 @@ export async function upsertNote(request: Request, userId: number, env: Env): Pr
                clientCreated, clientUpdated,
                clientCreated, clientUpdated,
                isFavorite, isTrashed, finalBgColor,
+               isPinned, reminderAt, reminderRepeat, reminderAlertMode,
                // A3: 1 to un-delete, 0 to keep the tombstone.
                shouldUndelete ? 1 : 0,
                // The version check above and this write are two steps. Another
@@ -586,7 +619,8 @@ export async function upsertNote(request: Request, userId: number, env: Env): Pr
     const saved = await env.DB
         .prepare(
             'SELECT id, user_id, title, content, created_at, updated_at, ' +
-            'client_updated_at, change_id, deleted_at, is_favorite, is_trashed, background_color ' +
+            'client_updated_at, change_id, deleted_at, is_favorite, is_trashed, background_color, ' +
+            'is_pinned, reminder_at, reminder_repeat, reminder_alert_mode ' +
             'FROM notes WHERE id = ? AND user_id = ?'
         )
         .bind(id, userId)

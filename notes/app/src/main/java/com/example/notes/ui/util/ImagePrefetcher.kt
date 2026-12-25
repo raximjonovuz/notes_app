@@ -14,7 +14,7 @@ import kotlinx.coroutines.launch
  * or taps into a note, the images load instantly with zero delay or placeholders.
  */
 object ImagePrefetcher {
-    private val prefetchScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val prefetchScope = CoroutineScope(SupervisorJob() + Dispatchers.IO + com.example.notes.util.BackgroundErrors)
 
     fun prefetch(context: Context, uris: Collection<String>) {
         val targets = uris

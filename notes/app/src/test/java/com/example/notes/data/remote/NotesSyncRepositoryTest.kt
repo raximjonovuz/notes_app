@@ -189,6 +189,7 @@ class NotesSyncRepositoryTest {
      * V5.3 — adds the new soft-delete + dirty-revision + purge methods.
      */
     private class FakeNoteDao : NoteDao {
+        override suspend fun countAccountNotes(): Int = 0
         private val nextId = AtomicLong(1L)
         private val rows = mutableListOf<NoteEntity>()
 

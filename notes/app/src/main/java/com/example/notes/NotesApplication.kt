@@ -9,6 +9,7 @@ import com.example.notes.work.BackgroundSyncWorker
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.launch
 
 class NotesApplication : Application() {
@@ -33,7 +34,7 @@ class NotesApplication : Application() {
      * Tied to the Application lifecycle so it lives for the whole process.
      */
     val applicationScope: CoroutineScope =
-        CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        CoroutineScope(SupervisorJob() + Dispatchers.IO + com.example.notes.util.BackgroundErrors)
 
     /**
      * F-04 + F-14 — drives background sync from the network /
@@ -74,6 +75,17 @@ class NotesApplication : Application() {
         com.example.notes.work.SyncRepositoryLocator.set(syncRepository)
         com.example.notes.work.BackgroundSyncWorker.schedule(this)
         com.example.notes.work.DailyReminderWorker.schedule(this)
+
+        applicationScope.launch { AppShortcuts.refresh(this@NotesApplication) }
+
+        // Room reports the count after every change of the notes, also when the
+        // number stays the same, and again when another account signs in.
+        applicationScope.launch {
+            @OptIn(kotlinx.coroutines.FlowPreview::class)
+            repository.noteCount.debounce(500).collect {
+                com.example.notes.widget.NotesWidget.refresh(this@NotesApplication)
+            }
+        }
 
         // Alarms vanish when the app is force-stopped, so set them again.
         applicationScope.launch {

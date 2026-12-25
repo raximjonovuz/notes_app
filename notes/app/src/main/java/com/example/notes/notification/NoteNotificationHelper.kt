@@ -15,7 +15,6 @@ import com.example.notes.R
 import com.example.notes.alarm.NoteAlarmScheduler
 import com.example.notes.data.local.NoteEntity
 import com.example.notes.ui.i18n.LanguageManager
-import com.example.notes.ui.edit.parseBlocksFromContent
 import com.example.notes.util.Logger
 
 object NoteNotificationHelper {
@@ -81,7 +80,7 @@ object NoteNotificationHelper {
 
         val s = LanguageManager.currentStrings(context).reminders
         val titleText = note.title.trim().ifBlank { s.untitledNote }
-        val plainPreview = extractPlainPreview(note.content).ifBlank { titleText }
+        val plainPreview = com.example.notes.util.NotePreview.text(note.content).ifBlank { titleText }
 
         val openIntent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
@@ -138,15 +137,5 @@ object NoteNotificationHelper {
 
     fun cancelNotification(context: Context, noteId: Long) {
         NotificationManagerCompat.from(context).cancel(notificationIdFor(noteId))
-    }
-
-    private fun extractPlainPreview(rawContent: String): String {
-        return runCatching {
-            parseBlocksFromContent(rawContent)
-                .filterIsInstance<com.example.notes.ui.edit.ContentBlock.TextBlock>()
-                .joinToString("\n") { it.text.trim() }
-                .trim()
-                .take(240)
-        }.getOrDefault(rawContent.take(240))
     }
 }

@@ -7,7 +7,7 @@ import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
-@Database(entities = [NoteEntity::class], version = 13, exportSchema = true)
+@Database(entities = [NoteEntity::class], version = 14, exportSchema = true)
 abstract class NoteDatabase : RoomDatabase() {
 
     abstract fun noteDao(): NoteDao
@@ -197,6 +197,23 @@ abstract class NoteDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * Pin and reminder sync. What is already on the phone has never been
+         * sent, so those notes are queued for upload.
+         */
+        val MIGRATION_13_14 = object : Migration(13, 14) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE notes ADD COLUMN pinTouched INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE notes ADD COLUMN reminderTouched INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE notes ADD COLUMN serverReminder TEXT NOT NULL DEFAULT ''")
+                db.execSQL(
+                    "UPDATE notes SET pinTouched = isPinned, reminderTouched = (reminderAt IS NOT NULL), " +
+                        "dirtyRevision = dirtyRevision + 1 " +
+                        "WHERE deletedAt IS NULL AND (isPinned = 1 OR reminderAt IS NOT NULL)"
+                )
+            }
+        }
+
         fun getDatabase(context: Context): NoteDatabase {
             return INSTANCE ?: synchronized(this) {
                 val instance = Room.databaseBuilder(
@@ -216,7 +233,8 @@ abstract class NoteDatabase : RoomDatabase() {
                         MIGRATION_9_10,
                         MIGRATION_10_11,
                         MIGRATION_11_12,
-                        MIGRATION_12_13
+                        MIGRATION_12_13,
+                        MIGRATION_13_14
                     )
                     .build()
                 INSTANCE = instance

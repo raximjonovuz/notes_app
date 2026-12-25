@@ -51,7 +51,9 @@ object LocalImageCleanup {
             Logger.d(TAG, "skipped — last run ${(now - last) / 60_000} min ago")
             return 0L
         }
-        val freed = runNow(context, noteDao)
+        // A picture is copied just before its note is saved. When a share starts
+        // the app both happen while this runs, so leave fresh files alone.
+        val freed = runNow(context, noteDao, minAgeMs = TimeUnit.HOURS.toMillis(1))
         LastCleanupStore.setLastRunMs(context, now)
         return freed
     }
@@ -68,7 +70,7 @@ object LocalImageCleanup {
      * matches both URI prefixes for the same reason — a note still
      * pointing at a pre-migration path is still pinned.
      */
-    suspend fun runNow(context: Context, noteDao: NoteDao): Long {
+    suspend fun runNow(context: Context, noteDao: NoteDao, minAgeMs: Long = 0L): Long {
         val filesDir = context.filesDir
         val imagesDir = java.io.File(filesDir, "images")
         val newPrefix = "file://${filesDir.absolutePath}/images/"
@@ -104,6 +106,7 @@ object LocalImageCleanup {
         var removed = 0
         for (f in files) {
             if (f.absolutePath in referenced) continue
+            if (System.currentTimeMillis() - f.lastModified() < minAgeMs) continue
             val size = f.length()
             if (f.delete()) {
                 freed += size

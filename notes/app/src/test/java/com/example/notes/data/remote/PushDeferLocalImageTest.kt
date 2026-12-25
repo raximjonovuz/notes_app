@@ -140,6 +140,7 @@ class PushDeferLocalImageTest {
      * return safe no-op values.
      */
     private class StubDao : com.example.notes.data.local.NoteDao {
+        override suspend fun countAccountNotes(): Int = 0
         override suspend fun insertNote(note: com.example.notes.data.local.NoteEntity): Long = 0L
         override suspend fun updateNote(note: com.example.notes.data.local.NoteEntity) {}
         override suspend fun softDeleteNote(id: Long, now: Long) {}

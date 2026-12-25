@@ -3,6 +3,9 @@ package com.example.notes.data.remote
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import com.example.notes.alarm.NoteAlarmScheduler
+import com.example.notes.alarm.ReminderLog
+import com.example.notes.alarm.ReminderRescheduler
 import com.example.notes.data.local.AuthStore
 import com.example.notes.data.local.NoteDao
 import com.example.notes.data.local.NoteEntity
@@ -75,7 +78,7 @@ class NotesSyncRepository(
     private val noteDao: NoteDao,
     private val context: Context,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
-    private val pushScope: CoroutineScope = CoroutineScope(SupervisorJob() + ioDispatcher)
+    private val pushScope: CoroutineScope = CoroutineScope(SupervisorJob() + ioDispatcher + com.example.notes.util.BackgroundErrors)
 ) {
 
     private val tag = "NotesSyncRepository"
@@ -276,7 +279,13 @@ class NotesSyncRepository(
             // them here too, so this very sync uploads them.
             noteDao.migrateAnonymousNotesToUser(userId)
             renewSessionIfOld()
+            // The very first pull reads every note anyway.
+            if ((SyncStore.getLastCursor(context, userId) ?: 0L) == 0L) SyncStore.setPinCatchUpDone(context, userId)
             val pullResult = runPull(userId)
+            if (pullResult is SyncOutcome.Success) {
+                runCatching { catchUpPinsOnce(userId) }.onFailure { Logger.w(tag, "pin catch-up failed", it) }
+            }
+            applyChangedReminders()
             if (pullResult is SyncOutcome.Unauthorized || pullResult is SyncOutcome.Failed) {
                 // Don't try to push if the server already rejected us as
                 // unauthenticated — every push would just 401. On a
@@ -518,7 +527,12 @@ class NotesSyncRepository(
         // The change log also returns what this phone itself uploaded. Taking
         // that "new" version would undo everything done since (trash, star,
         // colour, text).
-        if (local != null && note.change_id > 0 && note.change_id <= local.serverChangeId) return true
+        if (local != null && note.change_id > 0 && note.change_id <= local.serverChangeId) {
+            // The same version, but an older app may have skipped its pin and reminder.
+            if (note.change_id < local.serverChangeId || note.deleted_at != null) return true
+            val updated = local.withServerPinAndReminder(note)
+            return updated == local || writeMerged(local, updated)
+        }
         if (note.deleted_at != null) {
             if (local != null && hasUnsentText(local)) {
                 // Deleted elsewhere while this phone has text nobody else has
@@ -530,7 +544,7 @@ class NotesSyncRepository(
                         serverUpdatedAt = 0,
                         baseTitle = null,
                         baseContent = null
-                    ),
+                    ).withUnsentPinAndReminder(),
                     local.dirtyRevision
                 )
             }
@@ -538,6 +552,7 @@ class NotesSyncRepository(
             // away; the next push won't have anything to send.
             if (local != null) {
                 noteDao.purgeNoteById(local.id)
+                if (local.reminderAt != null) changedReminders += local.id
                 Logger.d(tag, "mergeServerNote: purged local tombstone serverId=${note.id} localId=${local.id}")
             }
             return true
@@ -547,7 +562,8 @@ class NotesSyncRepository(
             // Case 1: clean local copy, take server's truth.
             if (local.dirtyRevision <= local.lastSyncedRevision) {
                 val mergedContent = preserveLocalImagesForMarkers(local.content, note.content)
-                val written = noteDao.updateIfUnedited(
+                val written = writeMerged(
+                    local,
                     local.copy(
                         title = note.title,
                         content = mergedContent,
@@ -558,8 +574,7 @@ class NotesSyncRepository(
                         serverChangeId = note.change_id,
                         baseTitle = note.title,
                         baseContent = note.content
-                    ),
-                    local.dirtyRevision
+                    ).withServerPinAndReminder(note)
                 )
                 Logger.d(tag, "mergeServerNote: clean update serverId=${note.id} written=$written")
                 return written
@@ -571,8 +586,8 @@ class NotesSyncRepository(
         // Case 4: brand-new row. (B3 — case 3 backfill removed; new
         // notes always have a serverId stamped at insert time so
         // there's no "orphan with null serverId" anymore.)
-        noteDao.insertNote(
-            note.toEntity(userId = userId).copy(
+        val id = noteDao.insertNote(
+            note.toEntity(userId = userId).withServerPinAndReminder(note).copy(
                 lastSyncedRevision = 1,   // already in sync with the server
                 dirtyRevision = 1,
                 baseTitle = note.title,
@@ -581,8 +596,71 @@ class NotesSyncRepository(
                 serverUpdatedAt = note.client_updated_at
             )
         )
+        if ((note.reminder_at ?: 0L) > 0L) changedReminders += id
         Logger.d(tag, "mergeServerNote: inserted new serverId=${note.id}")
         return true
+    }
+
+    /** Notes whose alarm no longer matches the row. Guarded by [syncMutex]. */
+    private val changedReminders = mutableSetOf<Long>()
+
+    private suspend fun writeMerged(local: NoteEntity, merged: NoteEntity): Boolean {
+        val written = noteDao.updateIfUnedited(merged, local.dirtyRevision)
+        if (written && (!merged.hasSameReminder(local) || merged.isTrashed != local.isTrashed)) {
+            changedReminders += local.id
+        }
+        return written
+    }
+
+    /**
+     * Takes the pin and reminder of another device, except what the user
+     * changed here. A reminder already seen is not taken again: this phone may
+     * have moved it to its next day since.
+     */
+    private fun NoteEntity.withServerPinAndReminder(server: NoteSyncDto): NoteEntity {
+        var result = this
+        if (server.is_pinned != null && !pinTouched) result = result.copy(isPinned = server.is_pinned != 0)
+        val key = server.reminderKey ?: return result
+        if (reminderTouched || key == serverReminder) return result.copy(serverReminder = key)
+        return result.copy(
+            reminderAt = server.reminder_at?.takeIf { it > 0 },
+            reminderRepeat = server.reminder_repeat ?: NoteAlarmScheduler.REPEAT_NONE,
+            reminderAlertMode = server.reminder_alert_mode ?: NoteAlarmScheduler.ALERT_SOUND,
+            serverReminder = key
+        )
+    }
+
+    /** Sets, moves or cancels the alarms of notes that another device changed. */
+    private suspend fun applyChangedReminders() {
+        if (changedReminders.isEmpty()) return
+        val ids = changedReminders.toList()
+        changedReminders.clear()
+        runCatching {
+            val scheduler = NoteAlarmScheduler(context)
+            val now = System.currentTimeMillis()
+            for (id in ids) {
+                scheduler.cancelReminder(id)
+                com.example.notes.notification.NoteNotificationHelper.cancelNotification(context, id)
+                // It already rang on the other phone.
+                noteDao.getNoteById(id)?.reminderAt?.takeIf { it <= now }?.let { ReminderLog.markShown(context, id, it) }
+            }
+            ReminderRescheduler.run(context, noteDao, now)
+        }.onFailure { Logger.w(tag, "reminders from another device were not set", it) }
+    }
+
+    /** Once per account: pins and reminders that versions before 1.4.0 skipped. */
+    private suspend fun catchUpPinsOnce(userId: Int) {
+        if (!SyncStore.needsPinCatchUp(context, userId)) return
+        var offset = 0
+        repeat(PULL_MAX_PAGES) {
+            val page = ApiClient.listNotes(null, offset).getOrNull() ?: return
+            for (note in page.notes) mergeServerNote(note, userId)
+            if (!page.has_more || page.notes.isEmpty()) {
+                SyncStore.setPinCatchUpDone(context, userId)
+                return
+            }
+            offset += page.notes.size - minOf(FULL_SYNC_OVERLAP, page.notes.size - 1)
+        }
     }
 
     /** The note on this phone has words that never reached the server. */
@@ -680,7 +758,7 @@ class NotesSyncRepository(
      */
     private suspend fun mergeDirtyNote(local: NoteEntity, server: NoteSyncDto): Boolean {
         val merged = mergeInPlace(local, server)
-        if (merged != null) return noteDao.updateIfUnedited(merged, local.dirtyRevision)
+        if (merged != null) return writeMerged(local, merged.withServerPinAndReminder(server))
 
         // B5 — hard conflict. Two outcomes must coexist:
         //   1. The user's diverged version is preserved with
@@ -699,19 +777,35 @@ class NotesSyncRepository(
                 baseTitle = null,
                 baseContent = null,
                 isConflict = true,
-                conflictOriginalId = server.id
+                conflictOriginalId = server.id,
+                // Pin and reminder stay with the original, or both would ring.
+                isPinned = false,
+                reminderAt = null,
+                pinTouched = false,
+                reminderTouched = false,
+                serverReminder = ""
             ),
             local.dirtyRevision
         )
         if (!moved) return false
-        noteDao.insertNote(
-            server.toEntity(currentUserId()).copy(
-                dirtyRevision = 1,
+        val original = server.toEntity(currentUserId()).copy(
+            isPinned = local.isPinned,
+            reminderAt = local.reminderAt,
+            reminderRepeat = local.reminderRepeat,
+            reminderAlertMode = local.reminderAlertMode,
+            pinTouched = local.pinTouched,
+            reminderTouched = local.reminderTouched,
+            serverReminder = local.serverReminder
+        ).withServerPinAndReminder(server)
+        val id = noteDao.insertNote(
+            original.copy(
+                dirtyRevision = if (original.pinTouched || original.reminderTouched) 2 else 1,
                 lastSyncedRevision = 1,
                 baseTitle = server.title,
                 baseContent = server.content
             )
         )
+        if (local.reminderAt != null || original.reminderAt != null) changedReminders += listOf(local.id, id)
         return true
     }
 
@@ -1137,6 +1231,7 @@ class NotesSyncRepository(
                 // Another device changed this note after we last saw it.
                 // Merge that version in, then send the merged one.
                 mergeServerNote(conflict.serverNote, userId)
+                applyChangedReminders()
                 val merged = noteDao.getNoteById(note.id)
                 if (merged == null || merged.deletedAt != null ||
                     merged.dirtyRevision <= merged.lastSyncedRevision
@@ -1170,6 +1265,12 @@ class NotesSyncRepository(
                         baseTitle = note.title,
                         baseContent = wireContent
                     )
+                    // A server that does not know these fields answers without them.
+                    if ((note.pinTouched && response.is_pinned != null) ||
+                        (note.reminderTouched && response.reminder_at != null)
+                    ) {
+                        noteDao.markPinAndReminderSent(note, response.reminderKey.orEmpty())
+                    }
                     // F-05 — drop the retry counter ONLY when the
                     // image actually made it to the server (i.e. the
                     // wire copy contains no `pending-image:` marker,
@@ -1251,7 +1352,11 @@ class NotesSyncRepository(
         background_color = backgroundColor,
         client_updated_at = updatedAt,
         created_at = createdAt,
-        base_change_id = serverChangeId
+        base_change_id = serverChangeId,
+        is_pinned = if (!pinTouched) null else if (isPinned) 1 else 0,
+        reminder_at = if (reminderTouched) reminderAt ?: 0L else null,
+        reminder_repeat = reminderRepeat.takeIf { reminderTouched },
+        reminder_alert_mode = reminderAlertMode.takeIf { reminderTouched }
     )
 
     /**

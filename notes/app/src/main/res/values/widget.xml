@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="widget_description">Your notes and reminders on the home screen</string>
+    <color name="widget_background">#FFFFFF</color>
+    <color name="widget_row">#F1F3F9</color>
+    <color name="widget_text">#202124</color>
+    <color name="widget_text_secondary">#5F6368</color>
+    <color name="widget_accent">#1967D2</color>
+    <string name="widget_sample_reminder">Today, 19:00</string>
+    <string name="widget_sample_title1">Meeting</string>
+    <string name="widget_sample_text1">Take the documents</string>
+    <string name="widget_sample_title2">Shopping</string>
+    <string name="widget_sample_text2">☐ Bread\n☐ Milk</string>
+</resources>

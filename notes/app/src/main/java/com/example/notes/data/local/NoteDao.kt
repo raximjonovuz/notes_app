@@ -44,6 +44,10 @@ interface NoteDao {
     @Query("SELECT COUNT(*) FROM notes WHERE isTrashed = 0 AND deletedAt IS NULL AND userId = :userId")
     fun getNoteCount(userId: Int): Flow<Int>
 
+    /** Notes that belong to an account and so are not shown to a guest. */
+    @Query("SELECT COUNT(*) FROM notes WHERE isTrashed = 0 AND deletedAt IS NULL AND userId != 0")
+    suspend fun countAccountNotes(): Int
+
     @Query("SELECT COUNT(*) FROM notes WHERE isFavorite = 1 AND isTrashed = 0 AND deletedAt IS NULL AND userId = :userId")
     fun getFavoriteCount(userId: Int): Flow<Int>
 
@@ -88,10 +92,37 @@ interface NoteDao {
             baseTitle = current.baseTitle,
             baseContent = current.baseContent,
             isConflict = current.isConflict,
-            conflictOriginalId = current.conflictOriginalId
+            conflictOriginalId = current.conflictOriginalId,
+            pinTouched = current.pinTouched || note.isPinned != current.isPinned,
+            reminderTouched = current.reminderTouched || !note.hasSameReminder(current),
+            serverReminder = current.serverReminder
         )
         updateNote(row)
         return row
+    }
+
+    /** The user marked a one-time reminder as done. */
+    @Transaction
+    suspend fun finishReminder(id: Long): NoteEntity? {
+        val current = getNoteById(id) ?: return null
+        return saveUserEdit(current.copy(reminderAt = null, reminderRepeat = "NONE"))
+    }
+
+    /**
+     * The server stored the pin and reminder of [sent]. A field the user has
+     * changed again meanwhile stays marked for the next upload.
+     */
+    @Transaction
+    suspend fun markPinAndReminderSent(sent: NoteEntity, serverReminder: String) {
+        val current = getNoteById(sent.id) ?: return
+        updateNote(
+            current.copy(
+                pinTouched = current.pinTouched && !(sent.pinTouched && current.isPinned == sent.isPinned),
+                reminderTouched = current.reminderTouched &&
+                    !(sent.reminderTouched && current.hasSameReminder(sent)),
+                serverReminder = if (sent.reminderTouched) serverReminder else current.serverReminder
+            )
+        )
     }
 
     /** Writes a merge result only if the user has not edited the row since it was read. */
@@ -259,7 +290,10 @@ interface NoteDao {
     )
     suspend fun getNotesWithActiveReminders(): List<NoteEntity>
 
-    /** V6.0 — update reminder fields without disturbing note text/sync conflict state. */
+    /**
+     * V6.0 — update reminder fields without disturbing note text/sync conflict state.
+     * Only for the phone moving a reminder by itself; it is not uploaded.
+     */
     @Query(
         "UPDATE notes SET reminderAt = :reminderAt, reminderRepeat = :reminderRepeat, " +
         "reminderAlertMode = :reminderAlertMode WHERE id = :id"

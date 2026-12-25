@@ -400,8 +400,9 @@ class NoteEditViewModel(
                     _failedImageUris.value = emptySet()
                     continue
                 }
-                val gaveUp = com.example.notes.util.ImageRetryStore
-                    .noteGaveUpImage(appContext, current.id)
+                // A guest's pictures stay on the phone, so nothing has failed.
+                val gaveUp = com.example.notes.data.local.AuthStore.getActive(appContext) != null &&
+                    com.example.notes.util.ImageRetryStore.noteGaveUpImage(appContext, current.id)
                 _imageUploadFailed.value = gaveUp
                 _failedImageUris.value = if (gaveUp) localUris.toSet() else emptySet()
                 if (gaveUp && !announced) {
@@ -1534,8 +1535,11 @@ class NoteEditViewModel(
                             fontWeight = if (lastTextBlock?.styleRanges?.any { it.bold } == true) 1 else 0,
                             textSize = lastTextBlock?.fontSize ?: 1,
                             imageUris = joinImageUris(extractUrisFromContent(serializedContent)),
-                            isPinned = current.isPinned,
-                            isFavorite = current.isFavorite,
+                            // Same as the reminder: another phone may have changed these.
+                            isPinned = existing?.isPinned?.takeIf { savedSnapshot?.pinned == current.isPinned }
+                                ?: current.isPinned,
+                            isFavorite = existing?.isFavorite?.takeIf { savedSnapshot?.favorite == current.isFavorite }
+                                ?: current.isFavorite,
                             reminderAt = if (storedReminder != null) storedReminder.reminderAt else current.reminderAt,
                             reminderRepeat = (storedReminder?.reminderRepeat ?: current.reminderRepeat),
                             reminderAlertMode = (storedReminder?.reminderAlertMode ?: current.reminderAlertMode)

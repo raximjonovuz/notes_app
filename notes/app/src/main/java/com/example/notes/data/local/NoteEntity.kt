@@ -1,5 +1,6 @@
 package com.example.notes.data.local
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
@@ -89,8 +90,22 @@ data class NoteEntity(
     // V6.0 per-note reminder (calendar + alarm)
     val reminderAt: Long? = null,
     val reminderRepeat: String = "NONE",
-    val reminderAlertMode: String = "SOUND"
+    val reminderAlertMode: String = "SOUND",
+
+    // Pin and reminder sync. "Touched": the user changed it here and the server
+    // has not heard yet. A repeating reminder that moves to its next day by
+    // itself is not a change. `serverReminder` is the last value seen there.
+    @ColumnInfo(defaultValue = "0") val pinTouched: Boolean = false,
+    @ColumnInfo(defaultValue = "0") val reminderTouched: Boolean = false,
+    @ColumnInfo(defaultValue = "") val serverReminder: String = ""
 ) {
     /** True for non-deleted rows; used in every read query. */
     val isLive: Boolean get() = deletedAt == null
+
+    fun hasSameReminder(other: NoteEntity): Boolean = reminderAt == other.reminderAt &&
+        (reminderAt == null || (reminderRepeat == other.reminderRepeat && reminderAlertMode == other.reminderAlertMode))
+
+    /** For a row the server will see as a brand-new note: it knows no pin or reminder of it. */
+    fun withUnsentPinAndReminder(): NoteEntity =
+        copy(pinTouched = isPinned, reminderTouched = reminderAt != null, serverReminder = "")
 }
