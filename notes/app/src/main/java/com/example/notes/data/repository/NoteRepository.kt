@@ -2,15 +2,14 @@ package com.example.notes.data.repository
 
 import android.content.Context
 import com.example.notes.data.local.AuthStore
-import com.example.notes.data.local.FolderStore
 import com.example.notes.data.local.NoteDao
-import com.example.notes.data.local.NoteFolder
+import com.example.notes.data.local.NotePin
+import com.example.notes.data.local.SyncStore
 import com.example.notes.alarm.ReminderRescheduler
 import com.example.notes.data.local.NoteEntity
 import com.example.notes.data.local.replaceMediaUris
-import com.example.notes.ui.i18n.LanguageManager
-import com.example.notes.util.FolderLock
 import com.example.notes.util.Logger
+import com.example.notes.util.NoteLock
 import com.example.notes.util.NoteSearch
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -19,9 +18,9 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -55,7 +54,7 @@ class NoteRepository(
         Logger.d("NoteRepo", "refreshActiveUser: was=$wasId now=$newId")
         if (wasId != newId) {
             _userIdFlow.value = newId
-            FolderLock.lock()
+            NoteLock.close()
         }
         ioScope.launch {
             // Runs on every start while signed in, not only at the moment of
@@ -63,7 +62,6 @@ class NoteRepository(
             // would stay hidden for good.
             if (newId != 0) {
                 try {
-                    FolderStore.moveGuestTo(context, newId)
                     val migrated = noteDao.migrateAnonymousNotesToUser(newId)
                     if (migrated > 0) {
                         Logger.d("NoteRepo", "migrated $migrated anonymous note(s) to userId=$newId")
@@ -87,38 +85,29 @@ class NoteRepository(
     private fun Flow<List<NoteEntity>>.matching(query: String): Flow<List<NoteEntity>> =
         map { searchIndex.filter(it, query) }.flowOn(Dispatchers.Default)
 
+    /** For lists: a locked note shows its title and nothing of what is in it. */
+    private fun Flow<List<NoteEntity>>.hidingLocked(): Flow<List<NoteEntity>> = map { all ->
+        all.map { if (it.isLocked) it.copy(content = "", imageUris = "") else it }
+    }
+
     val allNotes: Flow<List<NoteEntity>> =
-        userIdFlow.flatMapLatest { noteDao.getAllNotes(it) }
+        userIdFlow.flatMapLatest { noteDao.getAllNotes(it) }.hidingLocked()
     val noteCount: Flow<Int> =
         userIdFlow.flatMapLatest { noteDao.getNoteCount(it) }
 
     fun searchNotes(query: String): Flow<List<NoteEntity>> =
-        userIdFlow.flatMapLatest { noteDao.getAllNotes(it) }.matching(query)
+        userIdFlow.flatMapLatest { noteDao.getAllNotes(it) }.hidingLocked().matching(query)
 
     val favoriteNotes: Flow<List<NoteEntity>> =
-        userIdFlow.flatMapLatest { noteDao.getFavoriteNotes(it) }
+        userIdFlow.flatMapLatest { noteDao.getFavoriteNotes(it) }.hidingLocked()
     val favoriteCount: Flow<Int> =
         userIdFlow.flatMapLatest { noteDao.getFavoriteCount(it) }
 
     fun searchFavoriteNotes(query: String): Flow<List<NoteEntity>> =
-        userIdFlow.flatMapLatest { noteDao.getFavoriteNotes(it) }.matching(query)
+        userIdFlow.flatMapLatest { noteDao.getFavoriteNotes(it) }.hidingLocked().matching(query)
 
     val trashedNotes: Flow<List<NoteEntity>> =
-        userIdFlow.flatMapLatest { userId ->
-            combine(noteDao.getTrashedNotes(userId), noteDao.getFolders(userId)) { trashed, folders ->
-                val locked = folders.filter { it.locked }.map { it.name }.toSet()
-                trashed.map { if (it.folder in locked) it.withoutText() else it }
-            }
-        }
-
-    /** For lists: a locked note can be restored or deleted without showing what is in it. */
-    private fun NoteEntity.withoutText() = copy(
-        title = LanguageManager.currentStrings(context).actions.folders.lockedNote,
-        content = "",
-        imageUris = "",
-        backgroundColor = 0,
-        backgroundColorKey = "default"
-    )
+        userIdFlow.flatMapLatest { noteDao.getTrashedNotes(it) }.hidingLocked()
 
     val trashedCount: Flow<Int> =
         userIdFlow.flatMapLatest { noteDao.getTrashedCount(it) }
@@ -126,88 +115,50 @@ class NoteRepository(
     fun searchTrashedNotes(query: String): Flow<List<NoteEntity>> =
         trashedNotes.matching(query)
 
-    /** All folders by name, with the empty ones made on this phone. */
-    val folders: Flow<List<NoteFolder>> = userIdFlow.flatMapLatest { userId ->
-        combine(noteDao.getFolders(userId), FolderStore.changes) { used, _ ->
-            val names = used.map { it.name }.toSet()
-            val empty = FolderStore.all(context, userId).filterKeys { it !in names }
-                .map { (name, locked) -> NoteFolder(name, 0, locked) }
-            (used + empty).sortedBy { it.name.lowercase() }
-        }
-    }
-
-    fun folderNotes(folder: String, query: String = ""): Flow<List<NoteEntity>> {
-        val all = userIdFlow.flatMapLatest { noteDao.getFolderNotes(it, folder) }
-        return if (query.isBlank()) all else all.matching(query)
-    }
-
     fun observeLocked(noteId: Long): Flow<Boolean> = noteDao.observeLocked(noteId)
-
-    fun folderLocked(folder: String): Flow<Boolean> =
-        folders.map { all -> all.any { it.name == folder && it.locked } }
 
     suspend fun isNoteLocked(noteId: Long): Boolean = noteDao.isNoteLocked(noteId)
 
-    suspend fun isFolderLocked(folder: String): Boolean = findFolder(folder)?.locked == true
+    val lockedCount: Flow<Int> = userIdFlow.flatMapLatest { noteDao.countLocked(it) }
 
-    private suspend fun findFolder(name: String) = folders.first().firstOrNull { it.name.equals(name, ignoreCase = true) }
-
-    /** Returns the folder's name, that of an existing one if it differs only in letter case; null if empty. */
-    suspend fun createFolder(name: String): String? {
-        val clean = name.trim().take(FolderStore.MAX_NAME).trim().ifEmpty { return null }
-        findFolder(clean)?.let { return it.name }
-        FolderStore.put(context, activeUserId(), clean, locked = false)
-        return clean
+    suspend fun setLocked(noteIds: Collection<Long>, locked: Boolean) {
+        noteDao.setLocked(noteIds, locked)
+        // A reminder shown before the note was locked has its text.
+        if (locked) noteIds.forEach {
+            com.example.notes.notification.NoteNotificationHelper.cancelNotification(context, it)
+        }
     }
 
-    /** False when the name is empty or taken. */
-    suspend fun renameFolder(from: String, to: String): Boolean {
-        val clean = to.trim().take(FolderStore.MAX_NAME).trim()
-        if (clean == from) return true
-        if (clean.isEmpty() || findFolder(clean)?.takeIf { it.name != from } != null) return false
-        val locked = isFolderLocked(from)
+    /**
+     * Whether a first PIN may be made on this phone only by the owner of the
+     * account: there are locked notes, or there may be, because the notes of
+     * the account have not arrived yet.
+     */
+    suspend fun pinNeedsOwner(userId: Int): Boolean =
+        noteDao.countLocked(userId).first() > 0 || (userId != 0 && SyncStore.getLastCursor(context, userId) == null)
+
+    /** Notes the guest locked, waiting for their PIN to go into the account. 0 while nobody is signed in. */
+    val lockedGuestNotes: Flow<Int> =
+        userIdFlow.flatMapLatest { if (it == 0) flowOf(0) else noteDao.countLocked(0) }
+
+    /** Call only after the guest's PIN: the account may be somebody else's. */
+    suspend fun moveLockedGuestNotes() {
         val userId = activeUserId()
-        FolderStore.put(context, userId, clean, locked)
-        noteDao.setFolder(noteDao.getFolderNoteIds(userId, from), clean, locked)
-        FolderStore.remove(context, userId, from)
-        return true
-    }
-
-    suspend fun setFolderLocked(folder: String, locked: Boolean) {
-        val userId = activeUserId()
-        FolderStore.put(context, userId, folder, locked)
-        val ids = noteDao.getFolderNoteIds(userId, folder)
-        noteDao.setFolder(ids, folder, locked)
-        if (locked) hideNotifications(ids)
-    }
-
-    /** A reminder shown before the note was locked has its text. */
-    private fun hideNotifications(noteIds: Collection<Long>) =
-        noteIds.forEach { com.example.notes.notification.NoteNotificationHelper.cancelNotification(context, it) }
-
-    /** The notes stay, in no folder. */
-    suspend fun deleteFolder(folder: String) {
-        val userId = activeUserId()
-        noteDao.setFolder(noteDao.getFolderNoteIds(userId, folder), "", false)
-        FolderStore.remove(context, userId, folder)
-    }
-
-    /** [folder] empty: out of any folder. */
-    suspend fun moveToFolder(noteIds: Collection<Long>, folder: String) {
-        val locked = folder.isNotEmpty() && isFolderLocked(folder)
-        // Kept when its last note leaves.
-        if (folder.isNotEmpty()) FolderStore.put(context, activeUserId(), folder, locked)
-        noteDao.setFolder(noteIds, folder, locked)
-        if (locked) hideNotifications(noteIds)
+        if (userId == 0) return
+        val takesPin = !NotePin.isSet(context, userId) && !pinNeedsOwner(userId)
+        noteDao.migrateLockedGuestNotes(userId)
+        if (takesPin) NotePin.moveGuestTo(context, userId) else NotePin.clear(context, 0)
+        runCatching { ReminderRescheduler.run(context, noteDao) }
+            .onFailure { Logger.w("NoteRepo", "reminder reschedule failed", it) }
     }
 
     val reminderNotes: Flow<List<NoteEntity>> =
-        userIdFlow.flatMapLatest { noteDao.getReminderNotes(it) }
+        userIdFlow.flatMapLatest { noteDao.getReminderNotes(it) }.hidingLocked()
     val reminderCount: Flow<Int> =
         userIdFlow.flatMapLatest { noteDao.getReminderCount(it) }
 
     fun searchReminderNotes(query: String): Flow<List<NoteEntity>> =
-        userIdFlow.flatMapLatest { noteDao.getReminderNotes(it) }.matching(query)
+        userIdFlow.flatMapLatest { noteDao.getReminderNotes(it) }.hidingLocked().matching(query)
 
     suspend fun countAccountNotes(): Int = noteDao.countAccountNotes()
 

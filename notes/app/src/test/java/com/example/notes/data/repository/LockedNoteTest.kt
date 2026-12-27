@@ -9,14 +9,12 @@ import android.widget.TextView
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.example.notes.R
-import com.example.notes.data.local.FolderStore
 import com.example.notes.data.local.NoteDatabase
 import com.example.notes.data.local.NoteEntity
-import com.example.notes.data.local.NoteFolder
 import com.example.notes.notification.NoteNotificationHelper
 import com.example.notes.ui.i18n.AppLanguage
 import com.example.notes.ui.i18n.LanguageManager
-import com.example.notes.util.FolderLock
+import com.example.notes.util.NoteLock
 import com.example.notes.widget.NotesWidgetFactory
 import com.example.notes.widget.WidgetNoteStore
 import kotlinx.coroutines.flow.first
@@ -28,7 +26,6 @@ import kotlinx.serialization.json.jsonPrimitive
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -39,7 +36,7 @@ import java.io.File
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [30], application = com.example.notes.TestNotesApplication::class)
-class LockedFolderTest {
+class LockedNoteTest {
     private lateinit var context: Context
     private lateinit var db: NoteDatabase
     private lateinit var notes: NoteRepository
@@ -54,9 +51,7 @@ class LockedFolderTest {
 
     @After
     fun tearDown() {
-        FolderStore.clear(context, 0)
-        FolderStore.clear(context, 5)
-        FolderLock.lock()
+        NoteLock.close()
         db.close()
     }
 
@@ -65,49 +60,39 @@ class LockedFolderTest {
 
     private suspend fun note(id: Long) = db.noteDao().getNoteById(id)!!
 
-    private suspend fun lockedFolder(vararg ids: Long) {
-        notes.createFolder("Shaxsiy")
-        notes.setFolderLocked("Shaxsiy", true)
-        notes.moveToFolder(ids.toList(), "Shaxsiy")
-    }
-
     @Test
-    fun `a locked note is only in its folder`() = runBlocking {
+    fun `a locked note is in the lists with its title and without its text`() = runBlocking {
         add("ochiq")
-        val id = add("maxfiy") { copy(isFavorite = true, reminderAt = 9_999_999_999_999) }
-        lockedFolder(id)
-        assertEquals(listOf("ochiq"), notes.allNotes.first().map { it.title })
-        assertEquals(listOf("ochiq"), notes.searchNotes("sir").first().map { it.title })
-        assertEquals(1, notes.noteCount.first())
-        assertEquals(0, notes.favoriteNotes.first().size + notes.favoriteCount.first())
-        assertEquals(0, notes.reminderNotes.first().size + notes.reminderCount.first())
-        assertEquals(listOf("maxfiy"), notes.folderNotes("Shaxsiy").first().map { it.title })
-        assertEquals(1, notes.folderNotes("Shaxsiy", "maxf").first().size)
-        assertTrue(notes.isNoteLocked(id) && notes.observeLocked(id).first() && notes.folderLocked("Shaxsiy").first())
+        val id = add("maxfiy") { copy(imageUris = "https://x/files/a.jpg", isFavorite = true, reminderAt = 9_999_999_999_999) }
+        notes.setLocked(listOf(id), true)
+        for (list in listOf(notes.allNotes, notes.favoriteNotes, notes.reminderNotes, notes.searchNotes("maxf"))) {
+            val shown = list.first().single { it.id == id }
+            assertEquals(listOf("maxfiy", "", ""), listOf(shown.title, shown.content, shown.imageUris))
+        }
+        assertEquals("not found by its text", listOf("ochiq"), notes.searchNotes("sir").first().map { it.title })
+        assertEquals(2, notes.noteCount.first())
+        assertEquals(1, notes.lockedCount.first())
+        assertTrue(notes.isNoteLocked(id) && notes.observeLocked(id).first())
+        assertEquals("sir", note(id).content)
+
+        notes.setLocked(listOf(id), false)
+        assertEquals("sir", notes.allNotes.first().single { it.id == id }.content)
+        assertEquals("" to false, note(id).folder to note(id).isLocked)
     }
 
     @Test
-    fun `a note that another phone put there without the lock is hidden too`() = runBlocking {
-        lockedFolder(add("maxfiy"))
-        val open = add("yangi") { copy(folder = "Shaxsiy") }
-        assertEquals(emptyList<NoteEntity>(), notes.allNotes.first())
-        assertTrue(notes.isNoteLocked(open))
-        // Another account's folder with the same name has nothing to do with it.
-        val other = db.noteDao().insertNote(NoteEntity(serverId = "x", userId = 7, folder = "Shaxsiy"))
-        assertFalse(notes.isNoteLocked(other))
-    }
-
-    @Test
-    fun `the trash does not show the text, and restoring does not lose it`() = runBlocking {
+    fun `changing a locked note from the list does not lose its text`() = runBlocking {
         val id = add("maxfiy")
-        lockedFolder(id)
-        notes.moveToTrash(note(id))
-        val shown = notes.trashedNotes.first().single()
-        assertEquals("Qulflangan qayd" to "", shown.title to shown.content)
-        assertEquals(0, notes.searchTrashedNotes("maxfiy").first().size)
-        notes.restoreFromTrash(shown)
-        assertEquals("maxfiy" to "sir", note(id).title to note(id).content)
-        assertTrue(note(id).isLocked && !note(id).isTrashed)
+        notes.setLocked(listOf(id), true)
+        notes.toggleFavorite(notes.allNotes.first().single())
+        notes.togglePin(notes.allNotes.first().single())
+        notes.moveToTrash(notes.allNotes.first().single())
+        assertEquals("", notes.trashedNotes.first().single().content)
+        assertEquals(0, notes.searchTrashedNotes("sir").first().size)
+        notes.restoreFromTrash(notes.trashedNotes.first().single())
+        val row = note(id)
+        assertEquals("maxfiy" to "sir", row.title to row.content)
+        assertTrue(row.isLocked && row.isFavorite && row.isPinned && !row.isTrashed)
     }
 
     @Test
@@ -117,7 +102,7 @@ class LockedFolderTest {
         NoteNotificationHelper.showNoteReminder(context, note(id), locked = false)
         val shade = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         assertEquals(1, shade.activeNotifications.size)
-        lockedFolder(id)
+        notes.setLocked(listOf(id), true)
         assertEquals("the one shown before the lock goes away", 0, shade.activeNotifications.size)
 
         NoteNotificationHelper.showNoteReminder(context, note(id), locked = true)
@@ -134,49 +119,33 @@ class LockedFolderTest {
     }
 
     @Test
-    fun `folders are made, renamed, unlocked and deleted without losing notes`() = runBlocking {
-        assertNull(notes.createFolder("  "))
-        assertEquals("Ish", notes.createFolder(" Ish "))
-        assertEquals("the same folder", "Ish", notes.createFolder("ish"))
-        assertEquals(listOf(NoteFolder("Ish", 0, false)), notes.folders.first())
+    fun `an open note closes when it or the app is left`() {
+        NoteLock.open(5)
+        NoteLock.close(4)
+        assertEquals("another note's screen went away", 5L, NoteLock.openNote.value)
+        NoteLock.close(5)
+        assertEquals(0L, NoteLock.openNote.value)
 
-        val id = add("a")
-        lockedFolder(id)
-        assertFalse("taken", notes.renameFolder("Shaxsiy", "ISH"))
-        assertTrue(notes.renameFolder("Shaxsiy", "Sir"))
-        assertEquals(listOf(NoteFolder("Ish", 0, false), NoteFolder("Sir", 1, true)), notes.folders.first())
-
-        // The lock stays when the folder is empty for a while.
-        notes.moveToFolder(listOf(id), "")
-        assertFalse(note(id).isLocked)
-        assertEquals(NoteFolder("Sir", 0, true), notes.folders.first().last())
-        notes.moveToFolder(listOf(id), "Sir")
-        assertTrue(note(id).isLocked)
-
-        notes.setFolderLocked("Sir", false)
-        assertEquals(1, notes.allNotes.first().size)
-        notes.deleteFolder("Sir")
-        assertEquals("" to "a", note(id).folder to note(id).title)
-        assertEquals(listOf("Ish"), notes.folders.first().map { it.name })
+        NoteLock.open(5)
+        NoteLock.onAppHidden(1_000)
+        assertEquals("at once", 0L, NoteLock.openNote.value)
     }
 
     @Test
-    fun `a guest's folders go along to the account`() {
-        FolderStore.put(context, 0, "Sir", true)
-        FolderStore.moveGuestTo(context, 5)
-        assertEquals(mapOf("Sir" to true), FolderStore.all(context, 5))
-        assertEquals(emptyMap<String, Boolean>(), FolderStore.all(context, 0))
-    }
+    fun `choosing a picture leaves the note open for a minute`() {
+        NoteLock.open(5)
+        NoteLock.pickerOpened()
+        NoteLock.onAppHidden(1_000)
+        NoteLock.onAppShown(1_000 + NoteLock.PICKER_MS - 1)
+        assertEquals(5L, NoteLock.openNote.value)
+        NoteLock.onAppHidden(100_000)
+        assertEquals("only for the picker", 0L, NoteLock.openNote.value)
 
-    @Test
-    fun `the lock closes after the app was away for a while`() {
-        FolderLock.unlock()
-        FolderLock.onAppHidden(1_000)
-        FolderLock.onAppShown(1_000 + FolderLock.STAYS_OPEN_MS - 1)
-        assertTrue(FolderLock.unlocked.value)
-        FolderLock.onAppHidden(500_000)
-        FolderLock.onAppShown(500_000 + FolderLock.STAYS_OPEN_MS)
-        assertFalse(FolderLock.unlocked.value)
+        NoteLock.open(5)
+        NoteLock.pickerOpened()
+        NoteLock.onAppHidden(200_000)
+        NoteLock.onAppShown(200_000 + NoteLock.PICKER_MS)
+        assertEquals(0L, NoteLock.openNote.value)
     }
 
     @Test

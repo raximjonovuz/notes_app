@@ -55,7 +55,7 @@ data class ActionStrings(
     val widgetNoteGone: String,
     val widgetPutNote: String,
     val backup: BackupStrings,
-    val folders: FolderStrings
+    val lock: LockStrings
 )
 
 internal val ActionsUz = ActionStrings(
@@ -109,7 +109,7 @@ internal val ActionsUz = ActionStrings(
     widgetNoteGone = "Bu qayd topilmadi.\nBoshqasini tanlash uchun bosing",
     widgetPutNote = "Bosh ekranga qo'yish",
     backup = BackupUz,
-    folders = FoldersUz
+    lock = LockUz
 )
 
 internal val ActionsRu = ActionStrings(
@@ -163,7 +163,7 @@ internal val ActionsRu = ActionStrings(
     widgetNoteGone = "Заметка не найдена.\nНажмите, чтобы выбрать другую",
     widgetPutNote = "На главный экран",
     backup = BackupRu,
-    folders = FoldersRu
+    lock = LockRu
 )
 
 internal val ActionsEn = ActionStrings(
@@ -217,5 +217,5 @@ internal val ActionsEn = ActionStrings(
     widgetNoteGone = "This note was not found.\nTap to choose another",
     widgetPutNote = "Put on home screen",
     backup = BackupEn,
-    folders = FoldersEn
+    lock = LockEn
 )

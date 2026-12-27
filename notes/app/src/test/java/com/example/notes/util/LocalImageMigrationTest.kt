@@ -786,9 +786,8 @@ class LocalImageMigrationTest {
      * `updateContentOnly` (added in this change) directly.
      */
     private class FakeNoteDao : NoteDao {
-        override fun getFolders(userId: Int) = kotlinx.coroutines.flow.flowOf(emptyList<com.example.notes.data.local.NoteFolder>())
-        override fun getFolderNotes(userId: Int, folder: String) = kotlinx.coroutines.flow.flowOf(emptyList<com.example.notes.data.local.NoteEntity>())
-        override suspend fun getFolderNoteIds(userId: Int, folder: String) = emptyList<Long>()
+        override fun countLocked(userId: Int) = kotlinx.coroutines.flow.flowOf(0)
+        override suspend fun migrateLockedGuestNotes(userId: Int) = 0
         override fun observeLocked(id: Long) = kotlinx.coroutines.flow.flowOf(false)
         override suspend fun isNoteLocked(id: Long) = false
         override suspend fun countAccountNotes(): Int = 0

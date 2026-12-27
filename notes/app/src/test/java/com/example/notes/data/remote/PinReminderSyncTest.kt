@@ -291,16 +291,20 @@ class PinReminderSyncTest {
     }
 
     @Test
-    fun `folder and lock go to the other phone and come from it`() {
+    fun `the lock goes to the other phone and comes from it`() {
         otherPhone("folder" to "Sir", "is_locked" to 1)
         syncNow()
         assertEquals("Sir" to true, local().folder to local().isLocked)
         assertEquals("nothing to send back", 0, runBlocking { db.noteDao().countDirtyNotes(3) })
 
-        runBlocking { notes.moveToFolder(listOf(local().id), "") }
+        runBlocking { notes.setLocked(listOf(local().id), false) }
         syncNow()
         assertEquals("" to "0", onServer("folder") to onServer("is_locked"))
         assertFalse(local().folderTouched)
+
+        runBlocking { notes.setLocked(listOf(local().id), true) }
+        syncNow()
+        assertEquals("the server keeps a lock only with a folder", "locked" to "1", onServer("folder") to onServer("is_locked"))
 
         // An edit alone does not mention the folder, so the other phone's change stays.
         otherPhone("folder" to "Sir", "is_locked" to 1)

@@ -103,7 +103,8 @@ private fun WidgetNoteScreen(notes: List<NoteEntity>?, onClose: () -> Unit, onCh
         }
         LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = padding) {
             items(notes.orEmpty(), key = { it.id }) { note ->
-                val preview = remember(note.content) { NotePreview.text(note.content, 160) }
+                val preview = if (note.isLocked) "🔒 " + s.actions.lock.lockedNote
+                else remember(note.content) { NotePreview.text(note.content, 160) }
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()

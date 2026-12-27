@@ -42,7 +42,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Alarm
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.DriveFileMove
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.automirrored.filled.Undo
@@ -196,9 +197,6 @@ fun NotesListScreen(
     viewModel: NotesListViewModel,
     filter: NotesFilter,
     isDrawerOpen: Boolean = false,
-    /** For [NotesFilter.FOLDER]. */
-    folder: String = "",
-    onFolderGone: (newName: String?) -> Unit = {},
     onAddNote: () -> Unit,
     onAddChecklistNote: () -> Unit = onAddNote,
     onAddNoteWithImage: (String) -> Unit = { onAddNote() },
@@ -247,6 +245,9 @@ fun NotesListScreen(
     val activeEmail = remember(sessionExpired) {
         com.example.notes.data.local.AuthStore.getActive(context)?.email ?: ""
     }
+    val activeUserId = remember(sessionExpired) {
+        com.example.notes.data.local.AuthStore.getActive(context)?.userId ?: 0
+    }
     val isGuest = activeEmail.isBlank()
     var signInOfferDismissed by remember { mutableStateOf(false) }
     val offerSignIn = isGuest && !signInOfferDismissed && !com.example.notes.data.local.GuestStart.askedThisStart && filter == NotesFilter.ALL &&
@@ -258,13 +259,17 @@ fun NotesListScreen(
     var isSelectionMode by remember { mutableStateOf(false) }
     var selectedIds by remember { mutableStateOf(setOf<Long>()) }
     var viewMode by remember { mutableStateOf(ViewMode.GRID) }
-    var showFolderPicker by remember { mutableStateOf(false) }
+    /** Notes to lock (true) or unlock (false) once the PIN is made or given. */
+    var askPinFor by remember { mutableStateOf<Pair<Set<Long>, Boolean>?>(null) }
     var showSortViewSheet by remember { mutableStateOf(false) }
     var longPressedNoteId by remember { mutableStateOf<Long?>(null) }
     var searchTimeFilter by remember { mutableStateOf(SearchTimeFilter.ALL) }
     var searchHistory by remember { mutableStateOf(SearchHistoryManager.getHistory(context)) }
     var lastBackPressTime by remember { mutableStateOf(0L) }
     var showVoiceInputSheet by remember { mutableStateOf(false) }
+    var showVoiceReminder by remember { mutableStateOf(false) }
+    // Lives here, not in the sheet: its "notifications are off" dialog must outlast it.
+    val requestNotifications = com.example.notes.ui.components.rememberNotificationRequest()
     LaunchedEffect(startAction) {
         when (startAction) {
             com.example.notes.StartAction.VOICE -> showVoiceInputSheet = true
@@ -337,6 +342,15 @@ fun NotesListScreen(
         if (isSearchActive) searchFocusRequester.requestFocus()
     }
 
+    fun setLocked(ids: Set<Long>, locked: Boolean) {
+        viewModel.setLocked(ids, locked)
+        if (locked) {
+            android.widget.Toast.makeText(context, s.actions.lock.locked, android.widget.Toast.LENGTH_LONG).show()
+        }
+        isSelectionMode = false
+        selectedIds = emptySet()
+    }
+
     fun toggleSelection(noteId: Long) {
         selectedIds = if (selectedIds.contains(noteId)) selectedIds - noteId
         else selectedIds + noteId
@@ -348,7 +362,6 @@ fun NotesListScreen(
         NotesFilter.FAVORITES -> s.favorites
         NotesFilter.REMINDERS -> s.reminders.title
         NotesFilter.TRASH -> s.trash
-        NotesFilter.FOLDER -> folder
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
@@ -512,7 +525,6 @@ fun NotesListScreen(
                                     text = if (filter == NotesFilter.TRASH) s.searchInTrash
                                     else if (filter == NotesFilter.FAVORITES) s.searchInFavorites
                                     else if (filter == NotesFilter.REMINDERS) s.reminders.searchHint
-                                    else if (filter == NotesFilter.FOLDER) folder
                                     else s.searchYourNotes,
                                     style = MaterialTheme.typography.bodyLarge,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -528,13 +540,7 @@ fun NotesListScreen(
                                     contentDescription = appStrings().actions.switchLayout
                                 )
                             }
-                            if (filter == NotesFilter.FOLDER) {
-                                com.example.notes.ui.folders.FolderMenu(
-                                    folder = folder,
-                                    onChanged = viewModel::foldersChanged,
-                                    onGone = onFolderGone
-                                )
-                            } else IconButton(onClick = { showAccountDialog = true }) {
+                            IconButton(onClick = { showAccountDialog = true }) {
                                 Box(
                                     modifier = Modifier
                                         .size(32.dp)
@@ -597,11 +603,19 @@ fun NotesListScreen(
                         horizontalArrangement = Arrangement.SpaceAround,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        val selected = notes.filter { it.id in selectedIds }
+                        val unlock = selected.isNotEmpty() && selected.all { it.isLocked }
                         SelectionActionButton(
-                            icon = Icons.AutoMirrored.Filled.DriveFileMove,
-                            label = s.actions.folders.folder,
-                            enabled = selectedIds.isNotEmpty(),
-                            onClick = { showFolderPicker = true }
+                            icon = if (unlock) Icons.Filled.LockOpen else Icons.Filled.Lock,
+                            label = if (unlock) s.actions.lock.removeLockShort else s.actions.lock.lock,
+                            enabled = selected.isNotEmpty(),
+                            onClick = {
+                                if (unlock || !com.example.notes.data.local.NotePin.isSet(context, activeUserId)) {
+                                    askPinFor = selectedIds to !unlock
+                                } else {
+                                    setLocked(selectedIds, true)
+                                }
+                            }
                         )
                         SelectionActionButton(
                             icon = Icons.Filled.Star,
@@ -636,7 +650,8 @@ fun NotesListScreen(
                         SelectionActionButton(
                             icon = Icons.Filled.Share,
                             label = s.share,
-                            enabled = selectedIds.isNotEmpty(),
+                            // The list does not have the text of a locked note.
+                            enabled = selected.isNotEmpty() && selected.none { it.isLocked },
                             onClick = {
                                 val selectedNotes = notes.filter { selectedIds.contains(it.id) }
                                 val shareText = selectedNotes.joinToString("\n\n---\n\n") { n ->
@@ -788,7 +803,7 @@ fun NotesListScreen(
                                 .align(Alignment.BottomStart)
                                 .zIndex(1f)
                                 // Clear of the buttons at the bottom.
-                                .padding(start = 16.dp, end = 16.dp, bottom = 104.dp)
+                                .padding(start = 16.dp, end = 16.dp, bottom = AddButtonsClearance)
                         ) {
                             Text(
                                 text = s.sessionExpiredError,
@@ -798,7 +813,15 @@ fun NotesListScreen(
                             )
                         }
                     }
-                    if (offerSignIn && entryNotice == null && !sessionExpired && !isInitialLoading) {
+                    val resetNotice = com.example.notes.ui.lock.pinResetNotice(activeUserId)
+                    if (!sessionExpired) resetNotice?.invoke(
+                        Modifier
+                            .align(Alignment.BottomStart)
+                            .zIndex(1f)
+                            // Clear of the buttons at the bottom.
+                            .padding(start = 16.dp, end = 16.dp, bottom = AddButtonsClearance)
+                    )
+                    if (offerSignIn && entryNotice == null && resetNotice == null && !sessionExpired && !isInitialLoading) {
                         SignInOfferCard(
                             onSignIn = onRequireSignIn,
                             onLater = {
@@ -808,8 +831,8 @@ fun NotesListScreen(
                             modifier = Modifier
                                 .align(Alignment.BottomCenter)
                                 .zIndex(1f)
-                                // Clear of the + button.
-                                .padding(start = 16.dp, end = 16.dp, bottom = 104.dp)
+                                // Clear of the buttons at the bottom.
+                                .padding(start = 16.dp, end = 16.dp, bottom = AddButtonsClearance)
                         )
                     }
                     if (isInitialLoading) {
@@ -944,7 +967,8 @@ fun NotesListScreen(
                     onAddNote = onAddNote,
                     onAddChecklistNote = onAddChecklistNote,
                     onAddVoiceNote = { showVoiceInputSheet = true },
-                    onAddImageNote = { imagePickerLauncher.launch("image/*") }
+                    onAddImageNote = { imagePickerLauncher.launch("image/*") },
+                    onRemind = { showVoiceReminder = true }
                 )
             }
         }
@@ -979,6 +1003,21 @@ fun NotesListScreen(
                 onAddNoteWithVoiceText(text)
             },
             onSignInClick = onRequireSignIn
+        )
+    }
+
+    if (showVoiceReminder) {
+        val savedText = s.reminders.reminderSaved
+        com.example.notes.ui.voice.VoiceReminderSheet(
+            onDismiss = { showVoiceReminder = false },
+            onSave = { title, sentence, reminderAt, repeat, alertMode ->
+                viewModel.addReminderNote(context, title, sentence, reminderAt, repeat, alertMode)
+                showVoiceReminder = false
+                requestNotifications()
+                com.example.notes.ui.components.askForExactAlarms(context)
+                val label = com.example.notes.ui.components.formatReminderLabel(reminderAt, s.reminders)
+                android.widget.Toast.makeText(context, "$savedText: $label", android.widget.Toast.LENGTH_LONG).show()
+            }
         )
     }
 
@@ -1017,14 +1056,13 @@ fun NotesListScreen(
         }
     }
 
-    if (showFolderPicker) {
-        com.example.notes.ui.folders.FolderPickerDialog(
-            onDismiss = { showFolderPicker = false },
-            onPicked = {
-                viewModel.moveToFolder(selectedIds, it)
-                showFolderPicker = false
-                isSelectionMode = false
-                selectedIds = emptySet()
+    askPinFor?.let { (ids, lock) ->
+        com.example.notes.ui.lock.PinDialog(
+            userId = activeUserId,
+            onCancel = { askPinFor = null },
+            onDone = {
+                askPinFor = null
+                setLocked(ids, lock)
             }
         )
     }
@@ -1365,7 +1403,7 @@ private fun LinearNoteList(
         state = linearListState,
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(
-            start = 16.dp, end = 16.dp, top = 8.dp, bottom = 96.dp
+            start = 16.dp, end = 16.dp, top = 8.dp, bottom = AddButtonsClearance
         ),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
@@ -1437,7 +1475,7 @@ private fun StaggeredNotesGrid(
         columns = StaggeredGridCells.Fixed(2),
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(
-            start = 12.dp, end = 12.dp, top = 8.dp, bottom = 96.dp
+            start = 12.dp, end = 12.dp, top = 8.dp, bottom = AddButtonsClearance
         ),
         verticalItemSpacing = 8.dp,
         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -1569,11 +1607,6 @@ private fun EmptyStateFor(
         filter == NotesFilter.REMINDERS -> Triple(
             s.reminders.emptyHeading,
             s.reminders.emptyBody,
-            EmptyIllustrationKind.NOTE
-        )
-        filter == NotesFilter.FOLDER -> Triple(
-            s.actions.folders.emptyTitle,
-            s.actions.folders.emptyText,
             EmptyIllustrationKind.NOTE
         )
         isTrash -> Triple(
@@ -2058,6 +2091,14 @@ private fun HighlightedSearchResultsList(
                                 style = MaterialTheme.typography.labelSmall,
                                 color = onColor.copy(alpha = 0.6f)
                             )
+                            if (note.isLocked) {
+                                Icon(
+                                    imageVector = Icons.Filled.Lock,
+                                    contentDescription = appStrings().actions.lock.lockedNote,
+                                    tint = onColor.copy(alpha = 0.6f),
+                                    modifier = Modifier.size(13.dp)
+                                )
+                            }
                             if (note.isPinned) {
                                 Icon(
                                     imageVector = Icons.Filled.PushPin,
@@ -2318,6 +2359,7 @@ private fun NoteCard(
         Column(modifier = Modifier.padding(14.dp)) {
             NoteCardHeader(
                 title = note.title,
+                isLocked = note.isLocked,
                 isPinned = note.isPinned,
                 isSelectionMode = isSelectionMode,
                 isSelected = isSelected,
@@ -2350,7 +2392,7 @@ private fun NoteCard(
                             .size(width = 52.dp, height = 58.dp)
                     )
                     Text(
-                        text = plainExcerpt.ifBlank { appStrings().noContent },
+                        text = plainExcerpt.ifBlank { if (note.isLocked) appStrings().actions.lock.lockedNoteText else appStrings().noContent },
                         style = MaterialTheme.typography.bodyMedium.copy(fontSize = 12.sp, lineHeight = 16.sp),
                         color = onColor.copy(alpha = 0.72f),
                         maxLines = 3,
@@ -2360,7 +2402,7 @@ private fun NoteCard(
                 }
             } else {
                 Text(
-                    text = plainExcerpt.ifBlank { appStrings().noContent },
+                    text = plainExcerpt.ifBlank { if (note.isLocked) appStrings().actions.lock.lockedNoteText else appStrings().noContent },
                     style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp, lineHeight = 18.sp),
                     color = onColor.copy(alpha = 0.72f),
                     maxLines = 4,
@@ -2407,6 +2449,7 @@ private fun NoteStaggeredCard(
         Column(modifier = Modifier.padding(12.dp)) {
             NoteCardHeader(
                 title = note.title,
+                isLocked = note.isLocked,
                 isPinned = note.isPinned,
                 isSelectionMode = isSelectionMode,
                 isSelected = isSelected,
@@ -2440,7 +2483,7 @@ private fun NoteStaggeredCard(
                 )
             } else {
                 Text(
-                    text = plainExcerpt.ifBlank { appStrings().noContent },
+                    text = plainExcerpt.ifBlank { if (note.isLocked) appStrings().actions.lock.lockedNoteText else appStrings().noContent },
                     style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp, lineHeight = 16.sp),
                     color = onColor.copy(alpha = 0.72f),
                     maxLines = 5,
@@ -2548,6 +2591,7 @@ private fun NoteCardContainer(
 @Composable
 private fun NoteCardHeader(
     title: String,
+    isLocked: Boolean,
     isPinned: Boolean,
     isSelectionMode: Boolean,
     isSelected: Boolean,
@@ -2562,6 +2606,14 @@ private fun NoteCardHeader(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.Top
     ) {
+        if (isLocked) {
+            Icon(
+                imageVector = Icons.Filled.Lock,
+                contentDescription = appStrings().actions.lock.lockedNote,
+                tint = onColor.copy(alpha = 0.72f),
+                modifier = Modifier.padding(end = 6.dp, top = 2.dp).size(16.dp)
+            )
+        }
         Text(
             text = title.ifBlank { appStrings().untitled },
             style = titleStyle,
@@ -2881,7 +2933,10 @@ private fun BottomSheetAction(
     }
 }
 
-/** A tap starts a text note at once; holding + shows the other kinds of note. */
+/** Room the two stacked buttons take, for whatever else sits at the bottom. */
+private val AddButtonsClearance = 160.dp
+
+/** The microphone sets a reminder, + starts a text note; holding either shows the other kinds. */
 @Composable
 private fun SpeedDialFab(
     isExpanded: Boolean,
@@ -2890,10 +2945,9 @@ private fun SpeedDialFab(
     onAddNote: () -> Unit,
     onAddChecklistNote: () -> Unit,
     onAddVoiceNote: () -> Unit,
-    onAddImageNote: () -> Unit
+    onAddImageNote: () -> Unit,
+    onRemind: () -> Unit
 ) {
-    val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
-
     val fabRotation by androidx.compose.animation.core.animateFloatAsState(
         targetValue = if (isExpanded) 45f else 0f,
         animationSpec = androidx.compose.animation.core.spring(
@@ -2953,40 +3007,73 @@ private fun SpeedDialFab(
             }
         }
 
-        Surface(
-            shape = RoundedCornerShape(16.dp),
-            color = MaterialTheme.colorScheme.primaryContainer,
-            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-            shadowElevation = 6.dp,
-            tonalElevation = 6.dp,
-            modifier = Modifier
-                .size(56.dp)
-                .clip(RoundedCornerShape(16.dp))
-                .combinedClickable(
-                    onClick = {
-                        if (isExpanded) {
-                            onDismiss()
-                        } else {
-                            onAddNote()
-                        }
-                    },
-                    onLongClickLabel = appStrings().actions.moreOptions,
-                    onLongClick = {
-                        haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
-                        onToggleExpand()
-                    }
-                )
-        ) {
-            Box(contentAlignment = Alignment.Center) {
+        // A small button for writing, and below it the large one for speaking a reminder.
+        Box(Modifier.width(64.dp), contentAlignment = Alignment.Center) {
+            RoundAddButton(
+                size = 48.dp,
+                color = MaterialTheme.colorScheme.secondaryContainer,
+                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                onClick = { if (isExpanded) onDismiss() else onAddNote() },
+                onLongClick = onToggleExpand
+            ) {
                 Icon(
                     imageVector = Icons.Filled.Add,
                     contentDescription = appStrings().actions.newNote,
                     modifier = Modifier
-                        .size(28.dp)
+                        .size(24.dp)
                         .rotate(fabRotation)
                 )
             }
         }
+
+        RoundAddButton(
+            size = 64.dp,
+            color = MaterialTheme.colorScheme.primary,
+            contentColor = MaterialTheme.colorScheme.onPrimary,
+            onClick = {
+                onDismiss()
+                onRemind()
+            },
+            onLongClick = onToggleExpand
+        ) {
+            Icon(
+                imageVector = Icons.Filled.Mic,
+                contentDescription = appStrings().reminders.voiceReminder,
+                modifier = Modifier.size(30.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun RoundAddButton(
+    size: androidx.compose.ui.unit.Dp,
+    color: Color,
+    contentColor: Color,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+    content: @Composable () -> Unit
+) {
+    val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
+    Surface(
+        shape = CircleShape,
+        color = color,
+        contentColor = contentColor,
+        shadowElevation = 6.dp,
+        tonalElevation = 6.dp,
+        modifier = Modifier
+            .size(size)
+            .clip(CircleShape)
+            .combinedClickable(
+                onClick = onClick,
+                onLongClickLabel = appStrings().actions.moreOptions,
+                onLongClick = {
+                    haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
+                    onLongClick()
+                }
+            )
+    ) {
+        Box(contentAlignment = Alignment.Center) { content() }
     }
 }
 

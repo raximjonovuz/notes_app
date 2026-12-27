@@ -5,7 +5,7 @@ import android.net.Uri
 import com.example.notes.alarm.NoteAlarmScheduler
 import com.example.notes.alarm.ReminderLog
 import com.example.notes.data.local.NoteDao
-import com.example.notes.data.local.FolderStore
+import com.example.notes.util.NoteLock
 import com.example.notes.data.local.NoteEntity
 import com.example.notes.data.local.mediaUri
 import com.example.notes.data.local.withMediaUris
@@ -346,8 +346,8 @@ object NotesBackup {
             } else {
                 NoteAlarmScheduler.ALERT_SOUND
             },
-            folder = folder.trim().take(FolderStore.MAX_NAME),
-            isLocked = isLocked && folder.isNotBlank()
+            folder = if (isLocked) NoteLock.FOLDER else "",
+            isLocked = isLocked
         )
     }
 

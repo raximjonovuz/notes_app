@@ -60,9 +60,9 @@ android {
         applicationId = "com.raximjonov.smartnotes"
         minSdk = 24
         targetSdk = 37
-        versionCode = 19
+        versionCode = 20
 
-        versionName = "1.5.0"
+        versionName = "1.6.0"
     }
 
     // C5 — release signing config is wired up only when keystore.properties

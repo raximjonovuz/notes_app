@@ -1,5 +1,8 @@
 package com.example.notes.ui.notes
 
+import com.example.notes.alarm.NoteAlarmScheduler
+import com.example.notes.ui.edit.ContentBlock
+import com.example.notes.ui.edit.serializeBlocksToContent
 import android.app.Application
 import android.content.Context
 import androidx.lifecycle.ViewModel
@@ -15,14 +18,13 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.launch
 
 private val httpUrlRegex = Regex("""https?://[^\s"\'|<>]+""")
 
 enum class NotesFilter {
-    ALL, FAVORITES, REMINDERS, TRASH, FOLDER
+    ALL, FAVORITES, REMINDERS, TRASH
 }
 
 /**
@@ -58,8 +60,6 @@ class NotesListViewModel(
     private val _filter = MutableStateFlow(NotesFilter.ALL)
     val filter: StateFlow<NotesFilter> = _filter.asStateFlow()
 
-    private val _folder = MutableStateFlow("")
-
     private val _sort = MutableStateFlow(NotesSort.UPDATED_DESC)
     val sort: StateFlow<NotesSort> = _sort.asStateFlow()
 
@@ -83,7 +83,7 @@ class NotesListViewModel(
         )
         // Observe notes (filter + search + sort)
         viewModelScope.launch {
-            combine(_filter, _folder, ::Pair).flatMapLatest { (currentFilter, folder) ->
+            _filter.flatMapLatest { currentFilter ->
                 _searchQuery.flatMapLatest { query ->
                     _sort.flatMapLatest { currentSort ->
                         val base = when (currentFilter) {
@@ -99,7 +99,6 @@ class NotesListViewModel(
                                 if (query.isBlank()) repository.reminderNotes
                                 else repository.searchReminderNotes(query)
                             }
-                            NotesFilter.FOLDER -> repository.folderNotes(folder, query)
                             NotesFilter.TRASH -> {
                                 if (query.isBlank()) repository.trashedNotes
                                 else repository.searchTrashedNotes(query)
@@ -144,24 +143,28 @@ class NotesListViewModel(
     /** Notes on this phone that only show after signing in. */
     suspend fun accountNoteCount(): Int = repository.countAccountNotes()
 
-    fun setFilter(filter: NotesFilter, folder: String = "") {
-        if (filter == _filter.value && folder == _folder.value) return
-        // The old list must not be seen in the new screen: it may be a locked one.
-        if (filter == NotesFilter.FOLDER || _filter.value == NotesFilter.FOLDER) _notes.value = emptyList()
-        _folder.value = folder
+    fun setFilter(filter: NotesFilter) {
         _filter.value = filter
     }
 
-    fun moveToFolder(noteIds: Set<Long>, folder: String) {
+    fun setLocked(noteIds: Set<Long>, locked: Boolean) {
         viewModelScope.launch {
-            repository.moveToFolder(noteIds, folder)
+            repository.setLocked(noteIds, locked)
             pushSilentlyDebounced()
         }
     }
 
-    /** Folders were renamed, locked or deleted. */
-    fun foldersChanged() {
-        pushSilentlyDebounced()
+    /** A note made from a spoken sentence, with its alarm. */
+    fun addReminderNote(context: Context, title: String, sentence: String, reminderAt: Long, repeat: String, alertMode: String) {
+        val app = context.applicationContext
+        viewModelScope.launch {
+            val content = serializeBlocksToContent(listOf(ContentBlock.TextBlock(text = sentence)))
+            val id = repository.insertNote(
+                NoteEntity(title = title, content = content, reminderAt = reminderAt, reminderRepeat = repeat, reminderAlertMode = alertMode)
+            )
+            NoteAlarmScheduler(app).scheduleReminder(id, reminderAt, alertMode)
+            pushSilentlyDebounced()
+        }
     }
 
     fun setSort(sort: NotesSort) {

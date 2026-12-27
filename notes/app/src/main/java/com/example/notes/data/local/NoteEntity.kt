@@ -99,8 +99,7 @@ data class NoteEntity(
     @ColumnInfo(defaultValue = "0") val reminderTouched: Boolean = false,
     @ColumnInfo(defaultValue = "") val serverReminder: String = "",
 
-    // Empty: in no folder. `isLocked` is a property of the whole folder, kept in
-    // each of its notes so that it is synced with them; see NoteDao.LOCKED.
+    // `folder` only goes along with the lock, see NoteLock.FOLDER.
     @ColumnInfo(defaultValue = "") val folder: String = "",
     @ColumnInfo(defaultValue = "0") val isLocked: Boolean = false,
     @ColumnInfo(defaultValue = "0") val folderTouched: Boolean = false

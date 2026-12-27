@@ -39,7 +39,25 @@ data class ReminderStrings(
     val channelAlarmDescription: String,
     val inOneHour: String,
     val thisEvening: String,
-    val tomorrowMorning: String
+    val tomorrowMorning: String,
+    // Spoken reminder
+    val voiceReminder: String,
+    val voiceExample: String,
+    val typeSentence: String,
+    val next: String,
+    val noTime: String,
+    val chooseTime: String,
+    val voicePrompt: String,
+    val tapToSpeak: String,
+    val listening: String,
+    val speakDone: String,
+    val typeInstead: String,
+    val speakInstead: String,
+    val change: String,
+    val orAt: String,
+    val movedToTomorrow: String,
+    val assumedHour: String,
+    val reminderSaved: String
 )
 
 /** Search texts that were not in [AppStrings] before. */
@@ -97,7 +115,24 @@ internal val RemindersUz = ReminderStrings(
     channelAlarmDescription = "Budilnik ovozi bilan chalinadigan muhim eslatmalar",
     inOneHour = "1 soatdan keyin",
     thisEvening = "Bugun 19:00",
-    tomorrowMorning = "Ertaga 9:00"
+    tomorrowMorning = "Ertaga 9:00",
+    voiceReminder = "Eslatib qo'y",
+    voiceExample = "Masalan: ertaga 9 da dori ichishim kerak",
+    typeSentence = "Yoki shu yerga yozing",
+    next = "Davom etish",
+    noTime = "Vaqt aniqlanmadi. O'zingiz tanlang.",
+    chooseTime = "Vaqtni tanlash",
+    voicePrompt = "Nimani va qachon eslatay?",
+    tapToSpeak = "Bosing va gapiring",
+    listening = "Eshityapman...",
+    speakDone = "Tayyor",
+    typeInstead = "Yozib kiritaman",
+    speakInstead = "Ovoz bilan aytaman",
+    change = "O'zgartirish",
+    orAt = "Yoki",
+    movedToTomorrow = "Bu vaqt bugun o'tib ketgan, ertangi kun qo'yildi.",
+    assumedHour = "Soat aytilmadi, o'zimiz tanladik. Tekshiring.",
+    reminderSaved = "Eslatma saqlandi"
 )
 
 internal val RemindersRu = ReminderStrings(
@@ -138,7 +173,24 @@ internal val RemindersRu = ReminderStrings(
     channelAlarmDescription = "Важные напоминания со звуком будильника",
     inOneHour = "Через 1 час",
     thisEvening = "Сегодня 19:00",
-    tomorrowMorning = "Завтра 9:00"
+    tomorrowMorning = "Завтра 9:00",
+    voiceReminder = "Напомнить",
+    voiceExample = "Например: завтра в 9 выпить лекарство",
+    typeSentence = "Или напишите здесь",
+    next = "Дальше",
+    noTime = "Время не распознано. Выберите сами.",
+    chooseTime = "Выбрать время",
+    voicePrompt = "Что и когда напомнить?",
+    tapToSpeak = "Нажмите и говорите",
+    listening = "Слушаю...",
+    speakDone = "Готово",
+    typeInstead = "Написать текстом",
+    speakInstead = "Сказать голосом",
+    change = "Изменить",
+    orAt = "Или",
+    movedToTomorrow = "Это время сегодня уже прошло, поставлено на завтра.",
+    assumedHour = "Час не назван, мы выбрали сами. Проверьте.",
+    reminderSaved = "Напоминание сохранено"
 )
 
 internal val RemindersEn = ReminderStrings(
@@ -173,7 +225,24 @@ internal val RemindersEn = ReminderStrings(
     channelAlarmDescription = "Important reminders with an alarm sound",
     inOneHour = "In 1 hour",
     thisEvening = "Today 19:00",
-    tomorrowMorning = "Tomorrow 9:00"
+    tomorrowMorning = "Tomorrow 9:00",
+    voiceReminder = "Remind me",
+    voiceExample = "For example: take medicine tomorrow at 9",
+    typeSentence = "Or type it here",
+    next = "Continue",
+    noTime = "No time found. Choose it yourself.",
+    chooseTime = "Choose time",
+    voicePrompt = "What and when should I remind you?",
+    tapToSpeak = "Tap and speak",
+    listening = "Listening...",
+    speakDone = "Done",
+    typeInstead = "Type instead",
+    speakInstead = "Speak instead",
+    change = "Change",
+    orAt = "Or",
+    movedToTomorrow = "That time has passed today, so it is set for tomorrow.",
+    assumedHour = "No hour was said, so we picked one. Please check.",
+    reminderSaved = "Reminder saved"
 )
 
 internal val SearchUz = SearchStrings(

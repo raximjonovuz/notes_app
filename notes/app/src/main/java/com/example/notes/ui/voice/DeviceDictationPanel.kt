@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -33,6 +34,9 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -51,6 +55,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -231,7 +236,10 @@ fun DeviceDictationPanel(
     languageTag: String,
     maxDurationMs: Long,
     onActiveChange: (Boolean) -> Unit,
-    onInsert: (String) -> Unit
+    onInsert: (String) -> Unit,
+    insertLabel: String? = null,
+    /** Non-null switches to the large one-button look, with this as the example to say. */
+    heroHint: String? = null
 ) {
     val context = LocalContext.current
     val s = appStrings()
@@ -267,6 +275,24 @@ fun DeviceDictationPanel(
             dictation.release()
             onActiveChange(false)
         }
+    }
+
+    if (heroHint != null) {
+        HeroDictation(
+            dictation = dictation,
+            hint = heroHint,
+            insertLabel = insertLabel ?: s.voiceInsert,
+            onStart = {
+                elapsedMs = 0L
+                dictation.start()
+            },
+            onClear = {
+                dictation.clear()
+                elapsedMs = 0L
+            },
+            onInsert = onInsert
+        )
+        return
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -351,7 +377,7 @@ fun DeviceDictationPanel(
                     enabled = dictation.text.isNotBlank(),
                     shape = buttonShape,
                     modifier = buttonModifier.fillMaxWidth()
-                ) { ButtonLabel(Icons.Filled.Check, s.voiceInsert) }
+                ) { ButtonLabel(Icons.Filled.Check, insertLabel ?: s.voiceInsert) }
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     OutlinedButton(
                         onClick = {
@@ -378,6 +404,110 @@ fun DeviceDictationPanel(
                 shape = buttonShape,
                 modifier = buttonModifier.fillMaxWidth()
             ) { ButtonLabel(Icons.Filled.Mic, s.voiceStartRecording) }
+        }
+    }
+}
+
+/** One large microphone; after stopping, the heard text and one button. */
+@Composable
+private fun HeroDictation(
+    dictation: DeviceDictation,
+    hint: String,
+    insertLabel: String,
+    onStart: () -> Unit,
+    onClear: () -> Unit,
+    onInsert: (String) -> Unit
+) {
+    val s = appStrings()
+    val r = s.reminders
+    val listening = dictation.listening
+    val shownText = listOf(dictation.text, dictation.partial).filter { it.isNotBlank() }.joinToString(" ")
+    val heard = !listening && shownText.isNotBlank()
+
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        if (heard) {
+            OutlinedTextField(
+                value = dictation.text,
+                onValueChange = { dictation.text = it },
+                textStyle = MaterialTheme.typography.titleLarge,
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 96.dp, max = 200.dp)
+            )
+        } else {
+            val scroll = rememberScrollState()
+            LaunchedEffect(shownText) { scroll.animateScrollTo(scroll.maxValue) }
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 72.dp, max = 160.dp)
+                    .verticalScroll(scroll),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = if (listening) shownText.ifBlank { r.listening } else hint,
+                    style = if (listening) MaterialTheme.typography.titleLarge else MaterialTheme.typography.bodyLarge,
+                    color = if (shownText.isNotBlank()) {
+                        MaterialTheme.colorScheme.onSurface
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    textAlign = TextAlign.Center
+                )
+            }
+        }
+
+        if (!heard) {
+            Box(modifier = Modifier.size(128.dp), contentAlignment = Alignment.Center) {
+                if (listening) {
+                    // Grows with the voice, so it is visible that the phone hears.
+                    val halo by animateDpAsState(96.dp + 32.dp * dictation.level, label = "voice_halo")
+                    Box(Modifier.size(halo).background(MaterialTheme.colorScheme.errorContainer, CircleShape))
+                }
+                FilledIconButton(
+                    onClick = { if (listening) dictation.stop() else onStart() },
+                    colors = IconButtonDefaults.filledIconButtonColors(
+                        containerColor = if (listening) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                        contentColor = if (listening) MaterialTheme.colorScheme.onError else MaterialTheme.colorScheme.onPrimary
+                    ),
+                    modifier = Modifier.size(96.dp)
+                ) {
+                    Icon(
+                        if (listening) Icons.Filled.Stop else Icons.Filled.Mic,
+                        contentDescription = if (listening) s.voiceStopRecording else s.voiceStartRecording,
+                        modifier = Modifier.size(44.dp)
+                    )
+                }
+            }
+            Text(if (listening) r.speakDone else r.tapToSpeak, style = MaterialTheme.typography.titleMedium)
+        }
+
+        if (dictation.offline || dictation.failed) {
+            Text(
+                text = if (dictation.offline) s.voiceOnlineOnly else s.voiceRecognizeError,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.error,
+                textAlign = TextAlign.Center
+            )
+        }
+
+        if (heard) {
+            Button(
+                onClick = { onInsert(dictation.text.trim()) },
+                enabled = dictation.text.isNotBlank(),
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 56.dp)
+            ) { ButtonLabel(Icons.Filled.Check, insertLabel) }
+            TextButton(onClick = onClear, modifier = Modifier.heightIn(min = 48.dp)) {
+                ButtonLabel(Icons.Filled.Refresh, s.voiceRetake)
+            }
         }
     }
 }

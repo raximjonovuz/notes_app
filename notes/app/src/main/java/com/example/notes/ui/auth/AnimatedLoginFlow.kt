@@ -96,7 +96,7 @@ import com.google.android.gms.auth.api.identity.SignInClient
 import com.google.android.gms.common.api.ApiException
 import kotlinx.coroutines.delay
 
-private const val WEB_CLIENT_ID = "506282696730-jmrbedtsp0ce2onj5q5uo5hcg8k89lo6.apps.googleusercontent.com"
+internal const val WEB_CLIENT_ID = "506282696730-jmrbedtsp0ce2onj5q5uo5hcg8k89lo6.apps.googleusercontent.com"
 
 @Composable
 fun AnimatedLoginFlow(

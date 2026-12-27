@@ -7,6 +7,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.notes.NotesApplication
@@ -14,6 +17,7 @@ import com.example.notes.backup.BackupManager
 import com.example.notes.backup.BackupManager.State
 import com.example.notes.ui.i18n.BackupStrings
 import com.example.notes.ui.i18n.appStrings
+import com.example.notes.ui.lock.PinDialog
 
 /** Opens the system's file screens and shows how it went. [rows] draws the two buttons. */
 @Composable
@@ -29,19 +33,31 @@ internal fun BackupSection(rows: @Composable (working: Boolean, onSave: () -> Un
     val restore = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) BackupManager.restore(app, uri)
     }
-    val folders by app.repository.folders.collectAsStateWithLifecycle(initialValue = emptyList())
-    val unlock = com.example.notes.ui.folders.rememberUnlock()
+    val lockedCount by app.repository.lockedCount.collectAsStateWithLifecycle(initialValue = 0)
+    var askPin by remember { mutableStateOf(false) }
     // A phone without the system file screen throws instead of opening it.
     fun openOrFail(open: () -> Unit) = runCatching(open).onFailure {
         android.widget.Toast.makeText(context, app.genericError(), android.widget.Toast.LENGTH_LONG).show()
     }
 
+    fun startSaving() = openOrFail { save.launch(BackupManager.suggestFileName()) }
+
+    if (askPin) {
+        PinDialog(
+            userId = app.repository.activeUserId(),
+            onCancel = { askPin = false },
+            onDone = {
+                askPin = false
+                startSaving()
+            }
+        )
+    }
+
     rows(
         state == State.Working,
         {
-            val start = { openOrFail { save.launch(BackupManager.suggestFileName()) }; Unit }
             // The file has the locked notes too, as plain text.
-            if (folders.any { it.locked }) unlock(start) else start()
+            if (lockedCount > 0) askPin = true else startSaving()
         },
         // Messengers and cloud drives often forget the zip type of a file.
         { openOrFail { restore.launch(arrayOf("*/*")) } }

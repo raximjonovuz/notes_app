@@ -7,6 +7,7 @@ import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Transaction
 import androidx.room.Update
+import com.example.notes.util.NoteLock
 import kotlinx.coroutines.flow.Flow
 
 /**
@@ -18,44 +19,20 @@ import kotlinx.coroutines.flow.Flow
 @Dao
 interface NoteDao {
 
-    companion object {
-        /**
-         * True for a note in a locked folder. One locked note locks the folder:
-         * a phone that did not know of the lock may have added an open one.
-         */
-        const val LOCKED = "(folder != '' AND folder IN (SELECT l.folder FROM notes l " +
-            "WHERE l.isLocked = 1 AND l.deletedAt IS NULL AND l.userId = :userId))"
+    /** Also those in the trash. */
+    @Query("SELECT COUNT(*) FROM notes WHERE isLocked = 1 AND deletedAt IS NULL AND userId = :userId")
+    fun countLocked(userId: Int): Flow<Int>
 
-        const val NOTE_LOCKED = "SELECT EXISTS(SELECT 1 FROM notes n JOIN notes l ON l.folder = n.folder AND l.userId = n.userId " +
-            "WHERE n.id = :id AND n.folder != '' AND l.isLocked = 1 AND l.deletedAt IS NULL)"
-    }
-
-    /** Folders that have notes, also only trashed ones. */
-    @Query(
-        "SELECT folder AS name, SUM(isTrashed = 0) AS count, MAX(isLocked) AS locked FROM notes " +
-        "WHERE folder != '' AND deletedAt IS NULL AND userId = :userId GROUP BY folder"
-    )
-    fun getFolders(userId: Int): Flow<List<NoteFolder>>
-
-    @Query(
-        "SELECT * FROM notes WHERE folder = :folder AND isTrashed = 0 AND deletedAt IS NULL AND userId = :userId " +
-        "ORDER BY isPinned DESC, updatedAt DESC"
-    )
-    fun getFolderNotes(userId: Int, folder: String): Flow<List<NoteEntity>>
-
-    @Query("SELECT id FROM notes WHERE folder = :folder AND deletedAt IS NULL AND userId = :userId")
-    suspend fun getFolderNoteIds(userId: Int, folder: String): List<Long>
-
-    @Query(NOTE_LOCKED)
+    @Query("SELECT EXISTS(SELECT 1 FROM notes WHERE id = :id AND isLocked = 1)")
     fun observeLocked(id: Long): Flow<Boolean>
 
-    @Query(NOTE_LOCKED)
+    @Query("SELECT EXISTS(SELECT 1 FROM notes WHERE id = :id AND isLocked = 1)")
     suspend fun isNoteLocked(id: Long): Boolean
 
     /** Active (not trashed, not soft-deleted) notes — pinned first. */
     @Query(
         "SELECT * FROM notes " +
-        "WHERE isTrashed = 0 AND deletedAt IS NULL AND userId = :userId AND NOT $LOCKED " +
+        "WHERE isTrashed = 0 AND deletedAt IS NULL AND userId = :userId " +
         "ORDER BY isPinned DESC, updatedAt DESC"
     )
     fun getAllNotes(userId: Int): Flow<List<NoteEntity>>
@@ -64,7 +41,7 @@ interface NoteDao {
     suspend fun getNoteById(id: Long): NoteEntity?
 
     @Query(
-        "SELECT * FROM notes WHERE isFavorite = 1 AND isTrashed = 0 AND deletedAt IS NULL AND userId = :userId AND NOT $LOCKED " +
+        "SELECT * FROM notes WHERE isFavorite = 1 AND isTrashed = 0 AND deletedAt IS NULL AND userId = :userId " +
         "ORDER BY isPinned DESC, updatedAt DESC"
     )
     fun getFavoriteNotes(userId: Int): Flow<List<NoteEntity>>
@@ -75,26 +52,26 @@ interface NoteDao {
     )
     fun getTrashedNotes(userId: Int): Flow<List<NoteEntity>>
 
-    @Query("SELECT COUNT(*) FROM notes WHERE isTrashed = 0 AND deletedAt IS NULL AND userId = :userId AND NOT $LOCKED")
+    @Query("SELECT COUNT(*) FROM notes WHERE isTrashed = 0 AND deletedAt IS NULL AND userId = :userId")
     fun getNoteCount(userId: Int): Flow<Int>
 
     /** Notes that belong to an account and so are not shown to a guest. */
     @Query("SELECT COUNT(*) FROM notes WHERE isTrashed = 0 AND deletedAt IS NULL AND userId != 0")
     suspend fun countAccountNotes(): Int
 
-    @Query("SELECT COUNT(*) FROM notes WHERE isFavorite = 1 AND isTrashed = 0 AND deletedAt IS NULL AND userId = :userId AND NOT $LOCKED")
+    @Query("SELECT COUNT(*) FROM notes WHERE isFavorite = 1 AND isTrashed = 0 AND deletedAt IS NULL AND userId = :userId")
     fun getFavoriteCount(userId: Int): Flow<Int>
 
     @Query("SELECT COUNT(*) FROM notes WHERE isTrashed = 1 AND deletedAt IS NULL AND userId = :userId")
     fun getTrashedCount(userId: Int): Flow<Int>
 
     @Query(
-        "SELECT * FROM notes WHERE reminderAt IS NOT NULL AND isTrashed = 0 AND deletedAt IS NULL AND userId = :userId AND NOT $LOCKED " +
+        "SELECT * FROM notes WHERE reminderAt IS NOT NULL AND isTrashed = 0 AND deletedAt IS NULL AND userId = :userId " +
         "ORDER BY reminderAt ASC"
     )
     fun getReminderNotes(userId: Int): Flow<List<NoteEntity>>
 
-    @Query("SELECT COUNT(*) FROM notes WHERE reminderAt IS NOT NULL AND isTrashed = 0 AND deletedAt IS NULL AND userId = :userId AND NOT $LOCKED")
+    @Query("SELECT COUNT(*) FROM notes WHERE reminderAt IS NOT NULL AND isTrashed = 0 AND deletedAt IS NULL AND userId = :userId")
     fun getReminderCount(userId: Int): Flow<Int>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
@@ -144,19 +121,15 @@ interface NoteDao {
         return saveUserEdit(current.copy(reminderAt = null, reminderRepeat = "NONE"))
     }
 
-    /** Puts a note in a folder, or in none when [folder] is empty. */
     @Transaction
-    suspend fun setFolder(id: Long, folder: String, locked: Boolean) {
-        val current = getNoteById(id) ?: return
-        val moved = current.copy(folder = folder, isLocked = locked && folder.isNotEmpty())
-        if (moved != current) saveUserEdit(moved)
+    suspend fun setLocked(ids: Collection<Long>, locked: Boolean) = ids.forEach { id ->
+        val current = getNoteById(id) ?: return@forEach
+        if (current.isLocked != locked) {
+            saveUserEdit(current.copy(folder = if (locked) NoteLock.FOLDER else "", isLocked = locked))
+        }
     }
 
-    @Transaction
-    suspend fun setFolder(ids: Collection<Long>, folder: String, locked: Boolean) =
-        ids.forEach { setFolder(it, folder, locked) }
-
-    /** The server stored the folder of [sent]. */
+    /** The server stored the lock of [sent]. */
     @Transaction
     suspend fun markFolderSent(sent: NoteEntity) {
         val current = getNoteById(sent.id) ?: return
@@ -262,8 +235,12 @@ interface NoteDao {
     @Query("DELETE FROM notes WHERE userId = :userId")
     suspend fun deleteAllForUser(userId: Int)
 
-    @Query("UPDATE notes SET userId = :userId WHERE userId = 0")
+    /** Not the locked ones: they go only with their PIN, see [migrateLockedGuestNotes]. */
+    @Query("UPDATE notes SET userId = :userId WHERE userId = 0 AND isLocked = 0")
     suspend fun migrateAnonymousNotesToUser(userId: Int): Int
+
+    @Query("UPDATE notes SET userId = :userId WHERE userId = 0 AND isLocked = 1")
+    suspend fun migrateLockedGuestNotes(userId: Int): Int
 
     /**
      * V5.3 — record that a successful push happened. After this returns,

@@ -406,7 +406,7 @@ fun ReminderPickerSheet(
     }
 }
 
-private fun askForExactAlarms(context: android.content.Context) {
+internal fun askForExactAlarms(context: android.content.Context) {
     if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.S ||
         NoteAlarmScheduler(context).canScheduleExactAlarms()
     ) return

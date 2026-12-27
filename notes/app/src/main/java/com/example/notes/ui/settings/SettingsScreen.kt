@@ -31,6 +31,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Person
@@ -541,6 +542,38 @@ fun SettingsScreen(
                         }
                     )
                 }
+            }
+
+            /* ---------------- Notes PIN ---------------- */
+            val lock = s.actions.lock
+            val lockUser = remember(authState.activeEmail) { AuthStore.getActive(context)?.userId ?: 0 }
+            val pinChanges by com.example.notes.data.local.NotePin.changes.collectAsStateWithLifecycle()
+            val hasPin = remember(pinChanges, lockUser) { com.example.notes.data.local.NotePin.isSet(context, lockUser) }
+            val resetAt = remember(pinChanges, lockUser) { com.example.notes.data.local.NotePin.resetAt(context, lockUser) }
+            var pinDialog by remember { mutableStateOf(false) }
+            if (pinDialog) {
+                com.example.notes.ui.lock.PinDialog(
+                    userId = lockUser,
+                    change = remember { hasPin },
+                    onCancel = { pinDialog = false },
+                    onDone = { pinDialog = false }
+                )
+            }
+            SectionHeader(title = lock.section)
+
+            SettingsGroup {
+                SettingsClickableRow(
+                    icon = Icons.Filled.Lock,
+                    title = lock.pin,
+                    subtitle = when {
+                        !hasPin -> lock.pinNotSet
+                        resetAt != null -> lock.pinResetOn(
+                            android.text.format.DateFormat.getDateFormat(context).format(java.util.Date(resetAt))
+                        ) + ". " + lock.pinChange
+                        else -> lock.pinChange
+                    },
+                    onClick = { pinDialog = true }
+                )
             }
 
             /* ---------------- Backup ---------------- */

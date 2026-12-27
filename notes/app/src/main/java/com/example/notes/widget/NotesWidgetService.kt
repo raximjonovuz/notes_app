@@ -55,7 +55,7 @@ internal class NotesWidgetFactory(
             note = chosen
             rows = when {
                 chosen == null -> emptyList()
-                locked -> LanguageManager.currentStrings(context).actions.folders.let {
+                locked -> LanguageManager.currentStrings(context).actions.lock.let {
                     listOf(WidgetRow.Text("🔒 ${it.lockedNote}"), WidgetRow.Text(it.lockedNoteText))
                 }
                 title.isNotEmpty() -> listOf(WidgetRow.Text(title)) + content

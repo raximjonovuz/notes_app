@@ -50,7 +50,8 @@ import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Warning
-import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.Widgets
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.FormatAlignCenter
@@ -258,7 +259,7 @@ fun NoteEditScreen(
     var textColorPickerVisible by remember { mutableStateOf(false) }
     var fullScreenImageUri by remember { mutableStateOf<String?>(null) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
-    var folderPickerVisible by remember { mutableStateOf(false) }
+    var makePinVisible by remember { mutableStateOf(false) }
     var noteDetailsVisible by remember { mutableStateOf(false) }
     var insertFormatVisible by remember { mutableStateOf(false) }
     var reminderSheetVisible by remember { mutableStateOf(false) }
@@ -296,12 +297,22 @@ fun NoteEditScreen(
         }
     }
 
-    if (folderPickerVisible) {
-        com.example.notes.ui.folders.FolderPickerDialog(
-            onDismiss = { folderPickerVisible = false },
-            onPicked = {
-                folderPickerVisible = false
-                viewModel.moveToFolder(it)
+    val repository = (context.applicationContext as com.example.notes.NotesApplication).repository
+    val isLocked by remember(state.id) { repository.observeLocked(state.id) }
+        .collectAsStateWithLifecycle(initialValue = false)
+    fun lockNote() {
+        // Stays open here until it is left.
+        com.example.notes.util.NoteLock.open(state.id)
+        viewModel.lockNote()
+        android.widget.Toast.makeText(context, s.actions.lock.locked, android.widget.Toast.LENGTH_LONG).show()
+    }
+    if (makePinVisible) {
+        com.example.notes.ui.lock.PinDialog(
+            userId = repository.activeUserId(),
+            onCancel = { makePinVisible = false },
+            onDone = {
+                makePinVisible = false
+                lockNote()
             }
         )
     }
@@ -492,12 +503,18 @@ fun NoteEditScreen(
     val imagePickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.GetContent()
     ) { uri: Uri? ->
+        com.example.notes.util.NoteLock.pickerClosed()
         if (uri != null) {
             // V5.2.1 — pass the transient content:// URI straight to the
             // ViewModel; it copies the bytes into filesDir so the image
             // survives the URI grant expiring.
             viewModel.addImageUri(uri.toString())
         }
+    }
+
+    fun choosePicture() {
+        com.example.notes.util.NoteLock.pickerOpened()
+        imagePickerLauncher.launch("image/*")
     }
 
     fullScreenImageUri?.let { uriString ->
@@ -861,32 +878,41 @@ fun NoteEditScreen(
                                     }
                                 )
                             }
-                            DropdownMenuItem(
-                                text = {
-                                    Text(
-                                        text = s.actions.folders.moveTo,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        fontWeight = FontWeight.Medium
-                                    )
-                                },
-                                leadingIcon = {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(32.dp)
-                                            .clip(RoundedCornerShape(10.dp))
-                                            .background(MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f)),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Filled.Folder,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                                            modifier = Modifier.size(18.dp)
+                            if (state.id > 0L) {
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = if (isLocked) s.actions.lock.removeLock else s.actions.lock.lock,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.Medium
                                         )
+                                    },
+                                    leadingIcon = {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(32.dp)
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .background(MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f)),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = if (isLocked) Icons.Filled.LockOpen else Icons.Filled.Lock,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    },
+                                    onClick = {
+                                        menuExpanded = false
+                                        when {
+                                            isLocked -> viewModel.removeLock()
+                                            com.example.notes.data.local.NotePin.isSet(context, repository.activeUserId()) -> lockNote()
+                                            else -> makePinVisible = true
+                                        }
                                     }
-                                },
-                                onClick = { menuExpanded = false; folderPickerVisible = true }
-                            )
+                                )
+                            }
                             HorizontalDivider(
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
                                 color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
@@ -1175,7 +1201,7 @@ fun NoteEditScreen(
                 activeTextColorIndex = activeTextColor,
                 isChecklistActive = activeIsChecklist,
                 onToggleChecklist = viewModel::toggleChecklist,
-                onAddImage = { imagePickerLauncher.launch("image/*") },
+                onAddImage = ::choosePicture,
                 onVoiceInput = { voiceSheetVisible = true },
                 onBackgroundColorClick = { bgColorPickerVisible = true },
                 onBoldClick = viewModel::toggleBold,
@@ -1250,7 +1276,7 @@ fun NoteEditScreen(
             onCodeBlock = { viewModel.insertCodeBlock() },
             onQuote = { viewModel.insertQuote() },
             onDivider = { viewModel.insertDivider() },
-            onImage = { imagePickerLauncher.launch("image/*") },
+            onImage = ::choosePicture,
             onLink = { viewModel.insertLink("link", "https://") },
             onDismiss = { insertFormatVisible = false }
         )

@@ -98,8 +98,8 @@ enum class VoiceInputMode {
     AI_WRITE
 }
 
-private const val VOICE_CONSENT_KEY = "consent_v1"
-private const val PRIVACY_URL = "https://notes.raximjonov.uz/privacy.html"
+internal const val VOICE_CONSENT_KEY = "consent_v1"
+internal const val PRIVACY_URL = "https://notes.raximjonov.uz/privacy.html"
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable

@@ -80,10 +80,10 @@ object NoteNotificationHelper {
 
         val strings = LanguageManager.currentStrings(context)
         val s = strings.reminders
-        val folders = strings.actions.folders
-        val titleText = if (locked) folders.lockedNote else note.title.trim().ifBlank { s.untitledNote }
+        val lock = strings.actions.lock
+        val titleText = if (locked) lock.lockedNote else note.title.trim().ifBlank { s.untitledNote }
         val plainPreview = if (locked) {
-            folders.lockedNoteText
+            lock.lockedNoteText
         } else {
             com.example.notes.util.NotePreview.text(note.content).ifBlank { titleText }
         }
