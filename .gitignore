@@ -46,3 +46,6 @@ captures/
 
 # --- Miniflare local SQLite ---
 .wrangler/state/
+
+# --- Reels working files (large, not part of the app) ---
+reels/
