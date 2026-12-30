@@ -69,6 +69,10 @@ class NotesListViewModel(
     private val _notes = MutableStateFlow<List<NoteEntity>>(emptyList())
     val notes: StateFlow<List<NoteEntity>> = _notes.asStateFlow()
 
+    /** False until the database has answered, so that an empty list is not shown too early. */
+    private val _loaded = MutableStateFlow(false)
+    val loaded: StateFlow<Boolean> = _loaded.asStateFlow()
+
     private val _noteCount = MutableStateFlow(0)
     val noteCount: StateFlow<Int> = _noteCount.asStateFlow()
 
@@ -116,6 +120,7 @@ class NotesListViewModel(
                 }
             }.collect { list ->
                 _notes.value = list
+                _loaded.value = true
                 if (appContext != null && list.isNotEmpty()) {
                     val allUris = list.flatMap { note ->
                         val fromField = if (note.imageUris.isNotBlank()) note.imageUris.split("|||") else emptyList()

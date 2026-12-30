@@ -1,5 +1,10 @@
 package com.example.notes.ui.settings
 
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.res.painterResource
+import androidx.compose.foundation.Image
+import com.example.notes.R
 import android.app.Application
 import android.os.Build
 import androidx.compose.foundation.BorderStroke
@@ -621,7 +626,31 @@ fun SettingsScreen(
                     value = BuildConfig.VERSION_NAME
                 )
             }
+
+            StudioSign()
         }
+    }
+}
+
+/** Who made the app, as at the foot of the opening scene. */
+@Composable
+private fun StudioSign() {
+    val grey = MaterialTheme.colorScheme.onSurfaceVariant
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 24.dp)
+    ) {
+        Image(
+            painter = painterResource(R.drawable.studio),
+            contentDescription = null,
+            colorFilter = ColorFilter.tint(grey),
+            modifier = Modifier.size(28.dp)
+        )
+        Spacer(Modifier.height(8.dp))
+        Text("RAXIMJONOV", style = MaterialTheme.typography.labelLarge, letterSpacing = 3.sp, color = grey)
+        Text("STUDIO", style = MaterialTheme.typography.labelSmall, letterSpacing = 4.sp, color = grey)
     }
 }
 

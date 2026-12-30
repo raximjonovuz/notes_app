@@ -606,9 +606,17 @@ private fun AppNavHost(
                 fadeOut(animationSpec = tween(180))
             }
         ) {
-            SplashScreen(
-                onTimeout = {
-                    val activity = navController.context as? android.app.Activity
+            val activity = navController.context as? android.app.Activity
+            val asked = remember {
+                val request = activity?.intent
+                request != null && (StartAction.from(request.action) != null ||
+                    request.hasExtra(com.example.notes.alarm.NoteAlarmScheduler.EXTRA_NOTE_ID))
+            }
+            // The scene ends once, by itself or by a tap.
+            var left by remember { mutableStateOf(false) }
+            val leave: () -> Unit = leave@{
+                    if (left) return@leave
+                    left = true
                     val (openNoteId, action) = activity?.takeStartRequest() ?: (null to null)
                     // No sign-in wall: a new user starts as a guest and is offered
                     // an account after the first note (GuestStart).
@@ -622,8 +630,8 @@ private fun AppNavHost(
                             navController.navigate(Routes.noteEdit(null, isChecklist = true))
                         else -> onStartAction(action)
                     }
-                }
-            )
+            }
+            if (asked) LaunchedEffect(Unit) { leave() } else SplashScreen(onTimeout = leave)
         }
 
         composable(

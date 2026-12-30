@@ -26,6 +26,42 @@ class ReminderParserTest {
         assertTrue(wrong.joinToString(""), wrong.isEmpty())
     }
 
+    /** Sentence, time, repeat, what is left. */
+    private fun checkRepeat(vararg cases: List<String>) {
+        val wrong = cases.mapNotNull { (sentence, time, repeat, task) ->
+            val p = parse(sentence)
+            val actual = listOf(sentence, p.at.shown().orEmpty(), p.repeat, p.task)
+            if (actual == listOf(sentence, time, repeat, task)) null else "\n  $actual"
+        }
+        assertTrue(wrong.joinToString(""), wrong.isEmpty())
+    }
+
+    @Test
+    fun repeats() = checkRepeat(
+        listOf("har oy 5-sanada kredit to'lash", "2027-01-05 09:00", "MONTHLY", "Kredit to'lash"),
+        listOf("har oyning o'n beshinchi sanasida ijara", "2027-01-15 09:00", "MONTHLY", "Ijara"),
+        listOf("har oy 31-sanada hisobot", "2026-12-31 09:00", "MONTHLY:31", "Hisobot"),
+        listOf("har kuni kechqurun 8 da dori", "2026-12-26 20:00", "DAILY", "Dori"),
+        listOf("har dushanba 9 da majlis", "2026-12-28 09:00", "WEEKLY", "Majlis"),
+        listOf("indinga kechqurun mehmon kutish", "2026-12-28 19:00", "NONE", "Mehmon kutish"),
+        listOf("kelasi oy 5-sanada to'lov", "2027-01-05 09:00", "NONE", "To'lov"),
+        listOf("каждый месяц 5 числа оплатить свет", "2027-01-05 09:00", "MONTHLY", "Оплатить свет"),
+        listOf("послезавтра вечером позвонить", "2026-12-28 19:00", "NONE", "Позвонить"),
+        listOf("every month on the 5th pay rent", "2027-01-05 09:00", "MONTHLY", "Pay rent"),
+        listOf("every day at 9 pm vitamins", "2026-12-26 21:00", "DAILY", "Vitamins")
+    )
+
+    @Test
+    fun monthlyKeepsItsDayThroughShortMonths() {
+        var at = format.parse("2027-01-31 09:00")!!.time
+        val rule = com.example.notes.alarm.NoteAlarmScheduler.monthly(31)
+        val seen = List(3) {
+            at = com.example.notes.alarm.NoteAlarmScheduler.computeNextTrigger(at, rule, at)!!
+            java.text.SimpleDateFormat("MM-dd", Locale.ROOT).format(at)
+        }
+        assertEquals(listOf("02-28", "03-31", "04-30"), seen)
+    }
+
     @Test
     fun uzbek() = check(
         listOf(

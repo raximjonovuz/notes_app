@@ -1,5 +1,6 @@
 package com.example.notes.util
 
+import com.example.notes.alarm.NoteAlarmScheduler
 import java.util.Calendar
 import java.util.TimeZone
 
@@ -14,7 +15,9 @@ data class ParsedReminder(
     /** The named time had already passed today, so tomorrow was taken. */
     val movedToTomorrow: Boolean = false,
     /** Only a day was named, so the hour was chosen here. */
-    val assumedHour: Boolean = false
+    val assumedHour: Boolean = false,
+    /** One of the NoteAlarmScheduler.REPEAT_* rules: "every day", "har oy". */
+    val repeat: String = NoteAlarmScheduler.REPEAT_NONE
 )
 
 /**
@@ -30,7 +33,8 @@ object ReminderParser {
         MINUTE, HOUR, DAY, WEEK,
         AFTER, BEFORE_UNIT, AT,
         HALF, QUARTER, PAST, TO, WITHOUT,
-        MORNING, NOON, AFTERNOON, EVENING, NIGHT, AM, PM
+        MORNING, NOON, AFTERNOON, EVENING, NIGHT, AM, PM,
+        EVERY, DAILY, WEEKLY, MONTHLY, MONTH_UNIT, DATE
     }
 
     private class Token(
@@ -106,6 +110,12 @@ object ReminderParser {
         putAll(entries(Kind.NIGHT, "ночи", "ночью", "night"))
         putAll(entries(Kind.AM, "am", "a.m"))
         putAll(entries(Kind.PM, "pm", "p.m"))
+        putAll(entries(Kind.EVERY, "каждый", "каждую", "каждое", "каждые", "every", "each"))
+        putAll(entries(Kind.DAILY, "ежедневно", "daily"))
+        putAll(entries(Kind.WEEKLY, "еженедельно"))
+        putAll(entries(Kind.MONTHLY, "ежемесячно"))
+        putAll(entries(Kind.MONTH_UNIT, "месяц", "месяца", "месяце", "month"))
+        putAll(entries(Kind.DATE, "число", "числа"))
         put("полчаса", listOf(Token(Kind.HALF), Token(Kind.HOUR)))
         put("полтора", listOf(Token(Kind.NUMBER, 1), Token(Kind.HALF)))
 
@@ -193,6 +203,9 @@ object ReminderParser {
             "daqiqa", "daqiqadan", "daqiqada", "minut", "minutdan", "minutda" -> return one(Kind.MINUTE)
             "kun", "kundan", "kuni" -> return one(Kind.DAY)
             "hafta", "haftadan", "haftada" -> return one(Kind.WEEK)
+            "har" -> return one(Kind.EVERY)
+            "oy", "oyda", "oyning" -> return one(Kind.MONTH_UNIT)
+            "sana", "sanada", "sanasi", "sanasida", "sanaga", "sanasiga" -> return one(Kind.DATE)
         }
         // Weekdays and months carry endings: "jumada", "yanvarda".
         val stems = listOf(word) + uzCaseEndings.filter { word.endsWith(it) }.map { word.removeSuffix(it) }
@@ -272,7 +285,7 @@ object ReminderParser {
         // "1-yanvarda"
         dayMonth.matchEntire(word)?.let {
             val month = read(it.groupValues[2])
-            if (month.single().kind == Kind.MONTH) {
+            if (month.single().kind == Kind.MONTH || month.single().kind == Kind.DATE) {
                 return listOf(Token(Kind.NUMBER, it.groupValues[1].toInt())) + month
             }
         }
@@ -312,6 +325,35 @@ object ReminderParser {
             set(Calendar.MILLISECOND, 0)
         }
         val start = calendar.timeInMillis
+
+        // 0. "har oy", "каждый день", "every monday".
+        var repeat = NoteAlarmScheduler.REPEAT_NONE
+        for (index in tokens.indices) {
+            when (tokens[index].kind) {
+                Kind.DAILY -> repeat = NoteAlarmScheduler.REPEAT_DAILY
+                Kind.WEEKLY -> repeat = NoteAlarmScheduler.REPEAT_WEEKLY
+                Kind.MONTHLY -> repeat = NoteAlarmScheduler.REPEAT_MONTHLY
+                Kind.EVERY -> when (kind(index + 1)) {
+                    Kind.DAY -> repeat = NoteAlarmScheduler.REPEAT_DAILY
+                    Kind.WEEK -> repeat = NoteAlarmScheduler.REPEAT_WEEKLY
+                    Kind.MONTH_UNIT -> repeat = NoteAlarmScheduler.REPEAT_MONTHLY
+                    // The weekday and the part of the day stay, to be read below.
+                    Kind.WEEKDAY -> {
+                        repeat = NoteAlarmScheduler.REPEAT_WEEKLY
+                        take(index, index)
+                        continue
+                    }
+                    Kind.MORNING, Kind.EVENING, Kind.NIGHT -> {
+                        repeat = NoteAlarmScheduler.REPEAT_DAILY
+                        take(index, index)
+                        continue
+                    }
+                    else -> continue
+                }
+                else -> continue
+            }
+            take(index, if (tokens[index].kind == Kind.EVERY) index + 1 else index)
+        }
 
         // 1. "2 soatdan keyin", "через 2 часа", "in 2 hours".
         var shiftMinutes = 0
@@ -355,7 +397,7 @@ object ReminderParser {
         if (shiftMinutes > 0) {
             calendar.add(Calendar.MINUTE, shiftMinutes)
             calendar.add(Calendar.DAY_OF_YEAR, shiftDays)
-            return ParsedReminder("", calendar.timeInMillis)
+            return ParsedReminder("", calendar.timeInMillis, repeat = ruleFor(repeat, calendar))
         }
 
         // 2. The day.
@@ -436,6 +478,58 @@ object ReminderParser {
             if (token.kind != Kind.MONTH) take(index, index)
         }
 
+        // "5-sanada", "5 числа", "every month on the 5th".
+        var monthDay: Int? = null
+        fun setMonthDay(day: Int) {
+            calendar.set(Calendar.DAY_OF_MONTH, minOf(day, calendar.getActualMaximum(Calendar.DAY_OF_MONTH)))
+        }
+        if (!dateNamed) {
+            for (index in tokens.indices) {
+                val token = tokens[index]
+                val marked = token.kind == Kind.DATE
+                val ordinal = token.kind == Kind.ORDINAL && repeat == NoteAlarmScheduler.REPEAT_MONTHLY &&
+                    kind(index + 1) != Kind.DATE
+                if (!(marked && free(index)) && !(ordinal && free(index))) continue
+                val last = if (marked) index - 1 else index
+                val number = at(last)?.takeIf { it.kind == Kind.NUMBER || it.kind == Kind.ORDINAL } ?: continue
+                var day = number.value
+                var from = last
+                val tens = at(last - 1)
+                if (tens?.kind == Kind.NUMBER && tens.value in listOf(10, 20, 30) && day < 10 &&
+                    tens.word != number.word
+                ) {
+                    day += tens.value
+                    from = last - 1
+                }
+                if (day !in 1..31) continue
+                take(from, index)
+                while (kind(from - 1) == Kind.AT || at(from - 1)?.text in listOf("the", "on")) {
+                    from--
+                    take(from, from)
+                }
+                var nextMonth = false
+                if (kind(from - 1) == Kind.MONTH_UNIT) {
+                    take(from - 1, from - 1)
+                    if (kind(from - 2) == Kind.NEXT) {
+                        take(from - 2, from - 2)
+                        nextMonth = true
+                    }
+                }
+                calendar.set(Calendar.DAY_OF_MONTH, 1)
+                if (nextMonth) calendar.add(Calendar.MONTH, 1)
+                // A month too short for it is skipped, unless this repeats every month.
+                if (repeat != NoteAlarmScheduler.REPEAT_MONTHLY &&
+                    day > calendar.getActualMaximum(Calendar.DAY_OF_MONTH)
+                ) {
+                    calendar.add(Calendar.MONTH, 1)
+                }
+                setMonthDay(day)
+                monthDay = day
+                dayGiven = true
+                break
+            }
+        }
+
         // 3. The part of the day.
         var part: Kind? = null
         // Marked used only after the hour is read: "6pm" is one word.
@@ -463,7 +557,9 @@ object ReminderParser {
         val time = hour(tokens, used, ::number, part)
         used += partWords
 
-        if (time == null && part == null && !dayGiven && shiftDays == 0) return ParsedReminder("", null)
+        if (time == null && part == null && !dayGiven && shiftDays == 0) {
+            return ParsedReminder("", null, repeat = ruleFor(repeat, calendar))
+        }
 
         calendar.add(Calendar.DAY_OF_YEAR, shiftDays)
 
@@ -525,13 +621,26 @@ object ReminderParser {
                     calendar.add(Calendar.DAY_OF_YEAR, 7)
                     moved = false
                 }
+                monthDay != null -> {
+                    calendar.set(Calendar.DAY_OF_MONTH, 1)
+                    calendar.add(Calendar.MONTH, 1)
+                    monthDay?.let { setMonthDay(it) }
+                    moved = false
+                }
                 else -> calendar.add(Calendar.DAY_OF_YEAR, 1)
             }
             result = millis(hour)
         }
         val otherMillis = other?.let { millis(it) }?.takeIf { it > start }
-        return ParsedReminder("", result, otherMillis, moved, assumed)
+        return ParsedReminder("", result, otherMillis, moved, assumed, ruleFor(repeat, calendar, monthDay))
     }
+
+    private fun ruleFor(repeat: String, calendar: Calendar, monthDay: Int? = null): String =
+        if (repeat == NoteAlarmScheduler.REPEAT_MONTHLY) {
+            NoteAlarmScheduler.monthly(monthDay ?: calendar.get(Calendar.DAY_OF_MONTH))
+        } else {
+            repeat
+        }
 
     private fun hour(
         tokens: List<Token>,

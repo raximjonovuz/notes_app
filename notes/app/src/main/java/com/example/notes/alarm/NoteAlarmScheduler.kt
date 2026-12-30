@@ -136,6 +136,15 @@ class NoteAlarmScheduler(private val context: Context) {
         const val REPEAT_NONE = "NONE"
         const val REPEAT_DAILY = "DAILY"
         const val REPEAT_WEEKLY = "WEEKLY"
+        const val REPEAT_MONTHLY = "MONTHLY"
+
+        /**
+         * The monthly rule for a day of the month. Days that some months lack
+         * are kept in the rule, so that the 31st does not drift to the 28th.
+         */
+        fun monthly(day: Int): String = if (day > 28) "$REPEAT_MONTHLY:$day" else REPEAT_MONTHLY
+
+        fun isMonthly(repeat: String): Boolean = repeat.matches(Regex("MONTHLY(:(29|30|31))?"))
 
         const val ALERT_SOUND = "SOUND"
         const val ALERT_ALARM = "ALARM"
@@ -148,6 +157,20 @@ class NoteAlarmScheduler(private val context: Context) {
         fun computeNextTrigger(currentTriggerMillis: Long, repeat: String, nowMillis: Long = System.currentTimeMillis()): Long? {
             if (repeat == REPEAT_NONE) return null
             val cal = Calendar.getInstance().apply { timeInMillis = currentTriggerMillis }
+            if (isMonthly(repeat)) {
+                val day = repeat.substringAfter(':', "").toIntOrNull() ?: cal.get(Calendar.DAY_OF_MONTH)
+                var months = 0
+                var next = cal
+                while (next.timeInMillis <= nowMillis) {
+                    months++
+                    next = (cal.clone() as Calendar).apply {
+                        set(Calendar.DAY_OF_MONTH, 1)
+                        add(Calendar.MONTH, months)
+                        set(Calendar.DAY_OF_MONTH, minOf(day, getActualMaximum(Calendar.DAY_OF_MONTH)))
+                    }
+                }
+                return next.timeInMillis
+            }
             val stepDays = when (repeat) {
                 REPEAT_DAILY -> 1
                 REPEAT_WEEKLY -> 7

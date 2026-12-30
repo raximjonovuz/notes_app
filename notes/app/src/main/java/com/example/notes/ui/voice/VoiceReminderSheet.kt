@@ -50,6 +50,7 @@ import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.ui.Alignment
@@ -118,6 +119,7 @@ fun VoiceReminderSheet(
         title = parsed.task.ifBlank { sentence }.take(MAX_TITLE_LENGTH)
         reminderAt = parsed.at
         otherAt = parsed.other
+        repeat = parsed.repeat
         note = when {
             parsed.at == null -> r.noTime
             parsed.movedToTomorrow -> r.movedToTomorrow
@@ -239,6 +241,19 @@ fun VoiceReminderSheet(
                 )
                 val at = reminderAt
                 if (at != null) TimeCard(formatReminderLabel(at, r), r.change) { showPicker = true }
+                val repeatText = when {
+                    repeat == NoteAlarmScheduler.REPEAT_DAILY -> r.daily
+                    repeat == NoteAlarmScheduler.REPEAT_WEEKLY -> r.weekly
+                    NoteAlarmScheduler.isMonthly(repeat) -> r.monthly
+                    else -> null
+                }
+                if (repeatText != null) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Filled.Repeat, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("${r.repeat}: $repeatText", style = MaterialTheme.typography.titleSmall)
+                    }
+                }
                 val warning = note ?: if (at == null) r.noTime else null
                 if (warning != null) WarningCard(if (at == null) Icons.Filled.Schedule else Icons.Filled.Info, warning)
                 otherAt?.let { other ->

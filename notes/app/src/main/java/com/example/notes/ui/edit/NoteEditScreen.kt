@@ -1,5 +1,6 @@
 package com.example.notes.ui.edit
 
+import androidx.compose.material.icons.filled.PictureAsPdf
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -202,6 +203,30 @@ fun NoteEditScreen(
     val repository = (context.applicationContext as com.example.notes.NotesApplication).repository
     val isLocked by remember(state.id) { repository.observeLocked(state.id) }
         .collectAsStateWithLifecycle(initialValue = false)
+    val exportScope = rememberCoroutineScope()
+    fun shareAsFile(asPdf: Boolean) {
+        val title = state.title
+        val blocks = state.blocks
+        exportScope.launch {
+            fun tell(text: String) =
+                android.widget.Toast.makeText(context, text, android.widget.Toast.LENGTH_LONG).show()
+            try {
+                val result = com.example.notes.share.NoteExporter.export(
+                    context, title, blocks, asPdf, s.shareNoteChooser
+                )
+                if (result.incomplete) tell(s.actions.exportIncomplete)
+                else if (result.becamePdf) tell(s.actions.exportAsPdf)
+                context.startActivity(result.intent)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                com.example.notes.util.Logger.w("NoteExport", "could not export the note", e)
+                tell(s.actions.exportFailed)
+            } catch (e: OutOfMemoryError) {
+                tell(s.actions.exportFailed)
+            }
+        }
+    }
     fun lockNote() {
         // Stays open here until it is left.
         com.example.notes.util.NoteLock.open(state.id)
@@ -719,6 +744,24 @@ fun NoteEditScreen(
                                     noteDetailsVisible = true
                                 }
                             )
+                            listOf(false to s.actions.shareImage, true to s.actions.sharePdf).forEach { (asPdf, label) ->
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(label, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = if (asPdf) Icons.Filled.PictureAsPdf else Icons.Filled.Image,
+                                            contentDescription = null,
+                                            modifier = Modifier.padding(start = 7.dp).size(18.dp)
+                                        )
+                                    },
+                                    onClick = {
+                                        menuExpanded = false
+                                        shareAsFile(asPdf)
+                                    }
+                                )
+                            }
                             DropdownMenuItem(
                                 text = {
                                     Text(

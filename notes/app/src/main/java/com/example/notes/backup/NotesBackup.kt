@@ -319,7 +319,8 @@ object NotesBackup {
 
     private fun Note.toEntity(serverId: String, content: String, now: Long): NoteEntity {
         val repeat = reminderRepeat.takeIf {
-            it == NoteAlarmScheduler.REPEAT_DAILY || it == NoteAlarmScheduler.REPEAT_WEEKLY
+            it == NoteAlarmScheduler.REPEAT_DAILY || it == NoteAlarmScheduler.REPEAT_WEEKLY ||
+                NoteAlarmScheduler.isMonthly(it)
         } ?: NoteAlarmScheduler.REPEAT_NONE
         // A passed one-time reminder stays, shown as overdue like before.
         val reminder = reminderAt?.takeIf { it > 0 }?.let {

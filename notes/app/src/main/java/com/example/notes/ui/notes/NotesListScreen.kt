@@ -87,6 +87,8 @@ enum class ViewMode { LINEAR, GRID }
  *  Screen
  * ===================================================================== */
 
+private const val SIGN_IN_OFFER_DELAY_MS = 800L
+
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun NotesListScreen(
@@ -187,12 +189,8 @@ fun NotesListScreen(
         }
     }
 
-    // Initial shimmer skeleton loader on entry
-    var isInitialLoading by remember { mutableStateOf(true) }
-    LaunchedEffect(Unit) {
-        kotlinx.coroutines.delay(450)
-        isInitialLoading = false
-    }
+    val loaded by viewModel.loaded.collectAsStateWithLifecycle()
+    val isInitialLoading = !loaded
 
     // When selection mode is active, back press clears selection
     BackHandler(enabled = isSelectionMode) {
@@ -717,22 +715,8 @@ fun NotesListScreen(
                             // Clear of the buttons at the bottom.
                             .padding(start = 16.dp, end = 16.dp, bottom = AddButtonsClearance)
                     )
-                    if (offerSignIn && entryNotice == null && resetNotice == null && !sessionExpired && !isInitialLoading) {
-                        SignInOfferCard(
-                            onSignIn = onRequireSignIn,
-                            onLater = {
-                                com.example.notes.data.local.GuestStart.dismissSignInOffer(context, noteCount)
-                                signInOfferDismissed = true
-                            },
-                            modifier = Modifier
-                                .align(Alignment.BottomCenter)
-                                .zIndex(1f)
-                                // Clear of the buttons at the bottom.
-                                .padding(start = 16.dp, end = 16.dp, bottom = AddButtonsClearance)
-                        )
-                    }
                     if (isInitialLoading) {
-                        NotesListSkeleton()
+                        // Nothing for the few milliseconds the database takes.
                     } else if (notes.isEmpty()) {
                         EmptyStateFor(
                             filter = filter,
@@ -867,6 +851,37 @@ fun NotesListScreen(
                     onRemind = { showVoiceReminder = true }
                 )
             }
+        }
+
+        // Slides up over the add buttons a moment after the list is shown.
+        val showOffer = offerSignIn && entryNotice == null && !sessionExpired && !isInitialLoading &&
+            !isSearchActive && !isSelectionMode &&
+            com.example.notes.ui.lock.pinResetNotice(activeUserId) == null
+        var offerRaised by remember { mutableStateOf(false) }
+        LaunchedEffect(showOffer) {
+            if (showOffer) kotlinx.coroutines.delay(SIGN_IN_OFFER_DELAY_MS)
+            offerRaised = showOffer
+        }
+        androidx.compose.animation.AnimatedVisibility(
+            visible = offerRaised && showOffer,
+            enter = androidx.compose.animation.slideInVertically(
+                animationSpec = androidx.compose.animation.core.tween(450),
+                initialOffsetY = { it }
+            ) + androidx.compose.animation.fadeIn(),
+            exit = androidx.compose.animation.slideOutVertically(targetOffsetY = { it }) +
+                androidx.compose.animation.fadeOut(),
+            modifier = Modifier.align(Alignment.BottomCenter)
+        ) {
+            SignInOfferCard(
+                onSignIn = onRequireSignIn,
+                onLater = {
+                    com.example.notes.data.local.GuestStart.dismissSignInOffer(context, noteCount)
+                    signInOfferDismissed = true
+                },
+                modifier = Modifier
+                    .navigationBarsPadding()
+                    .padding(start = 16.dp, end = 16.dp, bottom = 16.dp)
+            )
         }
     }
 

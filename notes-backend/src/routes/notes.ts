@@ -165,7 +165,7 @@ export function pinAndReminder(body: any) {
     return {
         isPinned: body?.is_pinned === undefined || body?.is_pinned === null ? null : toBoolInt(body.is_pinned),
         reminderAt: sent ? (at as number) : null,
-        reminderRepeat: sent ? oneOf(body.reminder_repeat, ['NONE', 'DAILY', 'WEEKLY']) : null,
+        reminderRepeat: sent ? repeatRule(body.reminder_repeat) : null,
         reminderAlertMode: sent ? oneOf(body.reminder_alert_mode, ['SOUND', 'ALARM']) : null,
     };
 }
@@ -181,6 +181,13 @@ export function folderAndLock(body: any): { folder: string | null; isLocked: 0 |
     if (typeof body?.folder !== 'string') return { folder: null, isLocked: null };
     const folder = body.folder.trim().slice(0, FOLDER_MAX).trim();
     return { folder, isLocked: folder ? toBoolInt(body.is_locked) : 0 };
+}
+
+/** "MONTHLY:31" keeps the day for months that are shorter. */
+const REPEAT_RULE = /^(NONE|DAILY|WEEKLY|MONTHLY(:(29|30|31))?)$/;
+
+function repeatRule(value: unknown): string {
+    return typeof value === 'string' && REPEAT_RULE.test(value) ? value : 'NONE';
 }
 
 /** Year 2100; anything later is not a real reminder. */

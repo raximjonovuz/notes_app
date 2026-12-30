@@ -124,7 +124,7 @@ fun ReminderPickerSheet(
     val repeatLabel = when (repeat) {
         NoteAlarmScheduler.REPEAT_DAILY -> s.daily
         NoteAlarmScheduler.REPEAT_WEEKLY -> s.weekly
-        else -> null
+        else -> s.monthly.takeIf { NoteAlarmScheduler.isMonthly(repeat) }
     }
     val isAlarmMode = alertMode == NoteAlarmScheduler.ALERT_ALARM
     val selectedMillis = remember(selectedYear, selectedMonth, selectedDay, selectedHour, selectedMinute) {
@@ -143,7 +143,14 @@ fun ReminderPickerSheet(
 
     fun saveAt(millis: Long) {
         askForExactAlarms(pickerContext)
-        onSave(millis, repeat, alertMode)
+        // The day a monthly reminder keeps follows the date picked here.
+        val unchanged = millis == initialReminderAt && repeat == initialRepeat
+        val rule = if (NoteAlarmScheduler.isMonthly(repeat) && !unchanged) {
+            NoteAlarmScheduler.monthly(Calendar.getInstance().apply { timeInMillis = millis }.get(Calendar.DAY_OF_MONTH))
+        } else {
+            repeat
+        }
+        onSave(millis, rule, alertMode)
     }
 
     ModalBottomSheet(
@@ -226,7 +233,8 @@ fun ReminderPickerSheet(
                         val repeatOptions = listOf(
                             NoteAlarmScheduler.REPEAT_NONE to s.once,
                             NoteAlarmScheduler.REPEAT_DAILY to s.daily,
-                            NoteAlarmScheduler.REPEAT_WEEKLY to s.weekly
+                            NoteAlarmScheduler.REPEAT_WEEKLY to s.weekly,
+                            NoteAlarmScheduler.REPEAT_MONTHLY to s.monthly
                         )
                         repeatOptions.forEach { (key, label) ->
                             DropdownMenuItem(
@@ -235,7 +243,7 @@ fun ReminderPickerSheet(
                                     Icon(Icons.Filled.Repeat, contentDescription = null, modifier = Modifier.size(18.dp))
                                 },
                                 trailingIcon = {
-                                    if (repeat == key) Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    if (repeat == key || (key == NoteAlarmScheduler.REPEAT_MONTHLY && NoteAlarmScheduler.isMonthly(repeat))) Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(18.dp))
                                 },
                                 onClick = {
                                     repeat = key

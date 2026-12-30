@@ -1,3 +1,4 @@
 <resources>
     <string name="app_name" translatable="false">Notes</string>
+    <string name="tile_voice">Voice reminder</string>
 </resources>

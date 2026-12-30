@@ -1,218 +1,226 @@
 package com.example.notes.ui.splash
 
+import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.Column
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import androidx.compose.ui.unit.lerp
 import com.example.notes.R
-import com.example.notes.ui.i18n.appStrings
-import com.example.notes.ui.theme.Forest700
-import com.example.notes.ui.theme.Forest800
-import com.example.notes.ui.theme.Forest900
-import com.example.notes.ui.theme.Forest950
-import com.example.notes.ui.theme.Mist100
-import com.example.notes.ui.theme.Sage400
-import kotlinx.coroutines.delay
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
+import kotlin.math.sqrt
+import kotlin.random.Random
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 
-@Composable
-fun BrandMark(
-    sizeDp: Int = 96,
-    modifier: Modifier = Modifier
-) {
-    Image(
-        painter = painterResource(id = R.drawable.logo_light),
-        contentDescription = "Notes Logo",
-        modifier = modifier.size(sizeDp.dp)
-    )
+private val MicSize = 96.dp
+/** The mic button of the list, and its distance from the corner. */
+private val ButtonSize = 64.dp
+private val ButtonMargin = 16.dp
+/** A dot of the microphone: where it comes from and where in the circle it lands. */
+private class Dot(
+    val fromX: Float,
+    val fromY: Float,
+    val toX: Float,
+    val toY: Float,
+    val late: Float,
+    val radius: Float
+)
+
+/** Positions relative to the centre, in radii of the microphone. */
+private fun dots(): List<Dot> {
+    val random = Random(7)
+    return List(220) {
+        val from = random.nextFloat() * 2 * PI.toFloat()
+        val far = 2.5f + random.nextFloat() * 4f
+        val to = random.nextFloat() * 2 * PI.toFloat()
+        // The square root spreads the dots evenly over the circle.
+        val inside = sqrt(random.nextFloat()) * 0.94f
+        Dot(
+            fromX = cos(from) * far,
+            fromY = sin(from) * far,
+            toX = cos(to) * inside,
+            toY = sin(to) * inside,
+            late = random.nextFloat() * 0.35f,
+            radius = 0.03f + random.nextFloat() * 0.05f
+        )
+    }
 }
 
 /**
- * Ultra-smooth Splash Screen transitioning gracefully into the destination (V2 - Tier 1 Motion).
- *
- * Features:
- * - Fluid spring pen writing in Deep Forest colors
- * - Center Circular Zoom-Reveal transition into the destination
- * - Sage ring shockwave expanding outward
- * - Tap-to-Skip support for fast user flow
- * - Native haptic feedback
+ * The opening scene: on the plain background of the system splash the
+ * microphone gathers from dots, above the studio's signature, and then
+ * slides to where the mic button of the list is.
  */
 @Composable
 fun SplashScreen(
     onTimeout: () -> Unit
 ) {
-    val haptic = LocalHapticFeedback.current
-    val scope = androidx.compose.runtime.rememberCoroutineScope()
-
-    // Exit transition animations
-    val zoomScale = remember { Animatable(1f) }
-    val contentAlpha = remember { Animatable(1f) }
-    val revealRadius = remember { Animatable(0f) }
-    val ringAlpha = remember { Animatable(0f) }
-
-    var isExiting by remember { mutableStateOf(false) }
-
-    suspend fun executeExit() {
-        if (isExiting) return
-        isExiting = true
-        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-
-        // Simultaneous zoom, fade, and circular shockwave
-        kotlinx.coroutines.coroutineScope {
-            launch {
-                zoomScale.animateTo(
-                    targetValue = 1.35f,
-                    animationSpec = tween(durationMillis = 280, easing = FastOutLinearInEasing)
-                )
-            }
-            launch {
-                contentAlpha.animateTo(
-                    targetValue = 0f,
-                    animationSpec = tween(durationMillis = 240, easing = LinearOutSlowInEasing)
-                )
-            }
-            launch {
-                revealRadius.animateTo(
-                    targetValue = 1.2f, // 0..1+ normalized to screen diagonal
-                    animationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing)
-                )
-            }
-            launch {
-                ringAlpha.animateTo(
-                    targetValue = 1f,
-                    animationSpec = tween(durationMillis = 100)
-                )
-                ringAlpha.animateTo(
-                    targetValue = 0f,
-                    animationSpec = tween(durationMillis = 220)
-                )
-            }
-        }
-        onTimeout()
-    }
+    val done by rememberUpdatedState(onTimeout)
+    val gather = remember { Animatable(0f) }
+    val name = remember { Animatable(0f) }
+    val wave = remember { Animatable(0f) }
+    val flight = remember { Animatable(0f) }
+    val particles = remember { dots() }
 
     LaunchedEffect(Unit) {
-        // Crisp 450ms intro duration before fluid reveal
-        delay(450)
-        executeExit()
+        coroutineScope {
+            launch { gather.animateTo(1f, tween(750, easing = LinearEasing)) }
+            launch { name.animateTo(1f, tween(300, delayMillis = 500)) }
+        }
+        wave.animateTo(1f, tween(450, easing = LinearOutSlowInEasing))
+        coroutineScope {
+            launch { name.animateTo(0f, tween(150)) }
+            launch { flight.animateTo(1f, tween(380, easing = FastOutSlowInEasing)) }
+        }
+        done()
     }
 
-    val interactionSource = remember { MutableInteractionSource() }
+    val primary = MaterialTheme.colorScheme.primary
 
-    Box(
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            // A tap skips the scene.
             .clickable(
-                interactionSource = interactionSource,
+                interactionSource = remember { MutableInteractionSource() },
                 indication = null
-            ) {
-                // Tap-to-Skip for instant responsiveness
-                if (!isExiting) {
-                    scope.launch {
-                        executeExit()
-                    }
-                }
-            }
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(Forest950, Forest900, Forest800)
-                )
-            ),
-        contentAlignment = Alignment.Center
+            ) { done() }
     ) {
+        val navigationBar = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+        // The mic appears solid as the last dots arrive.
+        val solid = ((gather.value - 0.75f) / 0.25f).coerceIn(0f, 1f)
+        // Everything but the microphone leaves as it flies away.
+        val staying = 1f - flight.value
+
+        // Who made the app, signed at the foot of the screen.
+        val grey = MaterialTheme.colorScheme.onSurfaceVariant
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center,
             modifier = Modifier
-                .fillMaxSize()
-                .graphicsLayer {
-                    scaleX = zoomScale.value
-                    scaleY = zoomScale.value
-                    alpha = contentAlpha.value
-                }
+                .align(Alignment.BottomCenter)
+                .padding(bottom = navigationBar + 24.dp)
+                .graphicsLayer { alpha = gather.value * staying }
         ) {
-            AnimatedNotesVector(
-                sizeDp = 140.dp,
-                tintColor = Sage400,
-                accentColor = Mist100,
-                primaryColor = Forest700
+            Image(
+                painter = painterResource(R.drawable.studio),
+                contentDescription = null,
+                colorFilter = ColorFilter.tint(grey),
+                modifier = Modifier.size(28.dp)
             )
-
-            Spacer(Modifier.height(24.dp))
-
-            Text(
-                text = "Notes.",
-                style = MaterialTheme.typography.headlineLarge.copy(
-                    fontSize = 38.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = (-0.8).sp
-                ),
-                color = Color.White
-            )
-
-            Spacer(Modifier.height(6.dp))
-
-            Text(
-                text = appStrings().splashTagline,
-                style = MaterialTheme.typography.bodyMedium.copy(
-                    fontSize = 15.sp,
-                    letterSpacing = 0.2.sp
-                ),
-                color = Mist100.copy(alpha = 0.85f)
-            )
+            Spacer(Modifier.height(8.dp))
+            Text("RAXIMJONOV", style = MaterialTheme.typography.labelLarge, letterSpacing = 3.sp, color = grey)
+            Text("STUDIO", style = MaterialTheme.typography.labelSmall, letterSpacing = 4.sp, color = grey)
         }
 
-        // Circular Zoom Reveal & Sage Shockwave overlay
-        if (revealRadius.value > 0f) {
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                val center = Offset(size.width / 2f, size.height / 2f)
-                val maxRadius = kotlin.math.hypot(size.width, size.height) / 1.7f
-                val currentRadius = maxRadius * revealRadius.value
+        Text(
+            text = "Smart Notes",
+            style = MaterialTheme.typography.headlineMedium,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onBackground,
+            modifier = Modifier
+                .align(Alignment.Center)
+                .offset(y = 92.dp)
+                .graphicsLayer { alpha = name.value }
+        )
 
-                // Sage shockwave ring
-                if (ringAlpha.value > 0f) {
+        if (solid < 1f) {
+            Canvas(Modifier.fillMaxSize()) {
+                val radius = MicSize.toPx() / 2
+                for (dot in particles) {
+                    val own = ((gather.value - dot.late) / (1f - dot.late)).coerceIn(0f, 1f)
+                    if (own == 0f) continue
+                    val eased = FastOutSlowInEasing.transform(own)
+                    val x = dot.fromX + (dot.toX - dot.fromX) * eased
+                    val y = dot.fromY + (dot.toY - dot.fromY) * eased
                     drawCircle(
-                        color = Sage400.copy(alpha = ringAlpha.value * 0.75f),
-                        radius = currentRadius,
-                        center = center,
-                        style = Stroke(width = 8.dp.toPx())
+                        color = primary,
+                        radius = dot.radius * radius,
+                        center = Offset(center.x + x * radius, center.y + y * radius),
+                        alpha = own * (1f - solid)
                     )
                 }
             }
         }
+
+        Box(
+            Modifier
+                .align(Alignment.Center)
+                .size(MicSize)
+                .graphicsLayer {
+                    val scale = 1f + wave.value * 1.1f
+                    scaleX = scale
+                    scaleY = scale
+                    alpha = if (wave.value == 0f) 0f else 1f - wave.value
+                }
+                .border(3.dp, primary, CircleShape)
+        )
+
+        val size = lerp(MicSize, ButtonSize, flight.value)
+        Surface(
+            shape = CircleShape,
+            color = primary,
+            contentColor = MaterialTheme.colorScheme.onPrimary,
+            shadowElevation = lerp(0.dp, 6.dp, flight.value),
+            modifier = Modifier
+                // Positions of the top left corner of the circle.
+                .offset(
+                    lerp((maxWidth - MicSize) / 2, maxWidth - ButtonMargin - ButtonSize, flight.value),
+                    lerp((maxHeight - MicSize) / 2, maxHeight - navigationBar - ButtonMargin - ButtonSize, flight.value)
+                )
+                .size(size)
+                .graphicsLayer { alpha = solid }
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = Icons.Filled.Mic,
+                    contentDescription = null,
+                    modifier = Modifier.size(lerp(45.dp, 30.dp, flight.value))
+                )
+            }
+        }
+
     }
 }
