@@ -750,11 +750,20 @@ fun NoteEditScreen(
                                         Text(label, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
                                     },
                                     leadingIcon = {
-                                        Icon(
-                                            imageVector = if (asPdf) Icons.Filled.PictureAsPdf else Icons.Filled.Image,
-                                            contentDescription = null,
-                                            modifier = Modifier.padding(start = 7.dp).size(18.dp)
-                                        )
+                                        Box(
+                                            modifier = Modifier
+                                                .size(32.dp)
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .background(MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f)),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = if (asPdf) Icons.Filled.PictureAsPdf else Icons.Filled.Image,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
                                     },
                                     onClick = {
                                         menuExpanded = false
